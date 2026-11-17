@@ -1,0 +1,61 @@
+[
+  {
+    "name": "[sig-cnv] CNV installed on hub",
+    "entrypoint": "/bin/bash",
+    "args": [
+      "-c",
+      "${INTEROP_SCRIPTS_DIR}/acm/cclm/acm-virt-bundle/smoke/check-cnv-installed.sh"
+    ],
+    "tags": [
+      "SMOKE",
+      "acm-virt-cclm"
+    ],
+    "timeout": "5m"
+  },
+  {
+    "name": "[sig-cnv] CNV installed on spoke-1",
+    "entrypoint": "/bin/bash",
+    "args": [
+      "-c",
+      "${INTEROP_SCRIPTS_DIR}/acm/cclm/acm-virt-bundle/smoke/check-cnv-installed.sh"
+    ],
+    "tags": [
+      "SMOKE",
+      "acm-virt-cclm",
+      "acm-virt-cclm-2spoke",
+      "acm-virt-cnv-upgrade"
+    ],
+    "timeout": "5m",
+    "envVars": {
+      "SPOKE_INDEX": "1"
+    }
+  },
+  {
+    "name": "[sig-cnv] CNV installed on spoke-2",
+    "entrypoint": "/bin/bash",
+    "args": [
+      "-c",
+      "${INTEROP_SCRIPTS_DIR}/acm/cclm/acm-virt-bundle/smoke/check-cnv-installed.sh"
+    ],
+    "tags": [
+      "SMOKE",
+      "acm-virt-cclm-2spoke"
+    ],
+    "timeout": "5m",
+    "envVars": {
+      "SPOKE_INDEX": "2"
+    }
+  },
+  {
+    "name": "[sig-cnv] OpenShift Virtualization upgrade",
+    "entrypoint": "/bin/bash",
+    "args": [
+      "-c",
+      "${INTEROP_SCRIPTS_DIR}/cnv/upgrade/ote.sh"
+    ],
+    "tags": [
+      "acm-virt-cnv-upgrade"
+    ],
+    "timeout": "4h"
+  }
+]
