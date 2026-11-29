@@ -138,6 +138,9 @@ EOF
         escapedMsg="$(printf '%s' "${testFailureMsg[${t}]}" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g; s/"/\&quot;/g')"
 
         if [[ "${testStatus[${t}]}" == "failed" ]]; then
+            # The failure body is emitted as escaped XML text (not a raw
+            # CDATA wrap): a message containing the CDATA terminator would
+            # otherwise close the section early and invalidate the report.
             echo "    <testcase name=\"${escapedName}\" classname=\"interop-quay-smoke-acs-odf-registry\" time=\"${testDuration[${t}]}\"><failure message=\"${escapedMsg}\">${escapedMsg}</failure></testcase>" >> "${junitFile}"
         elif [[ "${testStatus[${t}]}" == "skipped" ]]; then
             echo "    <testcase name=\"${escapedName}\" classname=\"interop-quay-smoke-acs-odf-registry\" time=\"${testDuration[${t}]}\"><skipped message=\"${escapedMsg}\"/></testcase>" >> "${junitFile}"
@@ -426,6 +429,8 @@ function CreateTestOrg () {
             # (the variables are exported above), and piped in via stdin, so
             # the password appears in neither the helper's argv nor the curl
             # command line.
+            # No redirect following on this credential-bearing POST: curl
+            # must not replay the password body at a different origin.
             signinResult="$(python3 -c "
 import json, os
 print(json.dumps({'username': os.environ['QUAY_USER'], 'password': os.environ['QUAY_PASSWORD']}))
@@ -584,14 +589,29 @@ function RunPushPull () {
       printf '{"auths":{"%s":{"auth":"%s"}}}\n' "${QUAY_HOST}" "${registryAuth}" >"${authFile}"
     true )
 
+    # --digestfile records what this push actually produced, so the pull
+    # and the ACS checks below reference the pushed digest rather than a
+    # tag another writer could retarget mid-run.
+    typeset pushedDigest=''
     if ! SSL_CERT_FILE="${quayCaFile}" skopeo copy --dest-tls-verify=true \
         --dest-authfile="${authFile}" \
+        --digestfile="${runDir}/quay-push.digest" \
         docker://registry.access.redhat.com/ubi9-minimal:latest \
         "docker://${pushTarget}" 2>&1; then
         elapsed=$(( $(date +%s) - start ))
         RecordResult "${testName}" "failed" "skopeo push to Quay failed" "${elapsed}"
         return 1
     fi
+    pushedDigest="$(cat "${runDir}/quay-push.digest" 2>/dev/null || true)"
+    rm -f "${runDir}/quay-push.digest"
+    if [[ -z "${pushedDigest}" ]]; then
+        elapsed=$(( $(date +%s) - start ))
+        RecordResult "${testName}" "failed" "skopeo push succeeded but reported no digest" "${elapsed}"
+        return 1
+    fi
+    # Digest-pinned reference for every downstream check.
+    QUAY_PUSH_REF="${QUAY_HOST}/interop-smoke-test/ubi-smoke@${pushedDigest}"
+    export QUAY_PUSH_REF
 
     # A pull has to read the layers, not only the manifest and config:
     # `skopeo inspect` stops at the manifest, so a registry that serves
@@ -601,7 +621,7 @@ function RunPushPull () {
     rm -rf "${pullDir}"
     if ! SSL_CERT_FILE="${quayCaFile}" skopeo copy --src-tls-verify=true \
         --src-authfile="${authFile}" \
-        "docker://${pushTarget}" \
+        "docker://${QUAY_PUSH_REF}" \
         "dir:${pullDir}"; then
         elapsed=$(( $(date +%s) - start ))
         RecordResult "${testName}" "failed" "Image layers not pullable from Quay after push" "${elapsed}"
@@ -662,9 +682,12 @@ for item in data.get('items', []):
     refs = [r for r in (meta.get('ownerReferences') or [])
             if r.get('kind') == 'QuayRegistry']
     bound = ((item.get('status') or {}).get('phase') == 'Bound')
-    if any(r.get('name') == registry for r in refs if registry):
+    if registry and any(r.get('name') == registry for r in refs):
         owned.append((0 if bound else 1, name))
     elif not refs and registry and name.startswith(registry + '-'):
+        # The name fallback is only for claims with no owner reference at
+        # all: a claim explicitly owned by a different QuayRegistry must
+        # never satisfy this registry's storage check.
         hinted.append((0 if bound else 1, name))
 pick = sorted(owned) or sorted(hinted)
 if pick:
@@ -673,10 +696,10 @@ if pick:
 
     if (( obcPickRc != 0 )); then
         elapsed=$(( $(date +%s) - start ))
-        RecordResult "${testName}" "failed" "Could not select a Quay ObjectBucketClaim in namespace ${QUAY_NS} (helper exited ${obcPickRc}: ${quayObc})" "${elapsed}"
+        RecordResult "${testName}" "failed" "Could not select a Quay ObjectBucketClaim in namespace ${QUAY_NS} (helper exited ${obcPickRc})" "${elapsed}"
         return 1
     fi
-    if [[ -z "${quayObc}" ]]; then
+    if (( obcPickRc == 3 )); then
         elapsed=$(( $(date +%s) - start ))
         RecordResult "${testName}" "failed" "No ObjectBucketClaim found in Quay namespace ${QUAY_NS}" "${elapsed}"
         return 1
@@ -715,10 +738,10 @@ for item in data.get('items', []):
 
     if (( obPickRc != 0 )); then
         elapsed=$(( $(date +%s) - start ))
-        RecordResult "${testName}" "failed" "Could not resolve the ObjectBucket for Quay OBC ${quayObc} (helper exited ${obPickRc}: ${obName})" "${elapsed}"
+        RecordResult "${testName}" "failed" "Could not resolve the ObjectBucket for Quay OBC ${quayObc} (helper exited ${obPickRc})" "${elapsed}"
         return 1
     fi
-    if [[ -z "${obName}" ]]; then
+    if (( obPickRc == 3 )); then
         elapsed=$(( $(date +%s) - start ))
         RecordResult "${testName}" "failed" "No ObjectBucket found for Quay OBC ${quayObc}" "${elapsed}"
         return 1
@@ -918,7 +941,9 @@ function RunAcsScan () {
         return 1
     fi
 
-    typeset pushTarget="${QUAY_HOST}/interop-smoke-test/ubi-smoke:${imageTag}"
+    # The scan and the image query target the digest this run pushed
+    # (QUAY_PUSH_REF, exported by the push test), never the mutable tag.
+    typeset pushTarget="${QUAY_PUSH_REF}"
 
     # TLS verification for the ACS Central API.  The admin credential, and the
     # Quay credential carried in the registration body, are only ever sent
