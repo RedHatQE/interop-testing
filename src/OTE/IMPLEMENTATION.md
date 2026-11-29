@@ -58,12 +58,13 @@ src/OTE/                                  # PROJECT ROOT (go.mod)
 │       └── adapter.go                     # generic exec adapter
 ├── scenarios/                        # embedded test catalogs (drives the binary)
 │   ├── embed.go                       # //go:embed acm acs cnv odf quay
-│   ├── acm/scenarios.json             # 16 scenarios
-│   ├── quay/scenarios.json            # 7
+│   ├── acm/scenarios.json             # 17 scenarios
+│   ├── quay/scenarios.json            # 8
 │   ├── acs/scenarios.json             # 8
 │   ├── odf/scenarios.json             # 9
 │   └── cnv/scenarios.json             # 7
-└── test-suites/                      # per-product runner assets (scaffold; NOT yet wired)
+└── test-suites/                      # per-product runner assets (3 production
+    │                                 # runners wired; the rest is scaffold)
     ├── acm/policy-set/opp-bundle/deployment/
     ├── acm/policy-set/security-scan/ctr-img/acs/app-deployment/
     ├── acs/   cnv/   odf/
@@ -72,8 +73,9 @@ src/OTE/                                  # PROJECT ROOT (go.mod)
 
 > `scenarios/` is embedded and drives the binary. `test-suites/` holds on-disk
 > runner assets (scripts, configs) that scenario `command`s will exec; it is
-> **not** embedded and **not yet referenced** by any scenario. Its runtime
-> location is given by `OTE__TS__DIR` (see §9).
+> **not** embedded. The three production runners are referenced by their
+> scenarios via `workDir` under `OTE__TS__DIR` (see §9); the remaining
+> directories are scaffold.
 
 ---
 
