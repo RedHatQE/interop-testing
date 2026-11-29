@@ -2,6 +2,7 @@ package adapter
 
 import (
 	"context"
+	"errors"
 	"os/exec"
 	"runtime"
 	"strings"
@@ -132,10 +133,21 @@ func descendantGone(t *testing.T) bool {
 		// merely mentions the probe name must not count as a live
 		// descendant.
 		out, err := exec.Command("pgrep", "-f", "^"+descendantProbe).Output()
-		if err != nil || len(out) == 0 {
+		if err == nil {
+			// Exit status 1 with no output is "no matching process";
+			// any other failure is a probe error and must not read as
+			// confirmed termination.
+			if len(out) == 0 {
+				return true
+			}
+			time.Sleep(100 * time.Millisecond)
+			continue
+		}
+		var ee *exec.ExitError
+		if errors.As(err, &ee) && ee.ExitCode() == 1 {
 			return true
 		}
-		time.Sleep(100 * time.Millisecond)
+		t.Fatalf("pgrep probe failed: %v", err)
 	}
 	return false
 }
@@ -146,7 +158,7 @@ func descendantGone(t *testing.T) bool {
 // conversion divides by 1000).
 func TestSpecRunTimeout(t *testing.T) {
 	manifest := `{"scenarios":[
-		{"name":"[sig-x] slow","product":"x","command":["bash","-c","exec -a ote-adapter-descendant-probe sleep 259; echo done"],"timeout":"200ms"}
+		{"name":"[sig-x] slow","product":"x","command":["bash","-c","exec -a ote-adapter-descendant-probe sleep 259 & wait"],"timeout":"200ms"}
 	]}`
 	specs, err := BuildSpecsByProduct([]byte(manifest))
 	if err != nil {
@@ -236,6 +248,20 @@ func TestSpecRunDeadlineAfterLeaderExits(t *testing.T) {
 		res := runScenario(context.Background(), sc, 4*time.Second)
 		if res.Result != et.ResultPassed || !strings.Contains(res.Output, "finished") {
 			t.Errorf("result = %q, output = %q; want success with descendant output", res.Result, res.Output)
+		}
+	})
+	t.Run("leader skip code is not honored when the deadline interrupts draining", func(t *testing.T) {
+		sc := ScenarioSpec{Command: []string{"bash", "-c",
+			"exec -a " + descendantProbe + " sleep 259 & exit 2"}}
+		res := runScenario(context.Background(), sc, time.Second)
+		// The leader exited 2 before the deadline, but the deadline fired
+		// while a descendant still held the output pipe: the run did not
+		// complete inside its budget, so the skip code must not apply.
+		if res.Result != et.ResultFailed {
+			t.Errorf("result = %q; want failed, not skipped, when the deadline interrupts draining", res.Result)
+		}
+		if !descendantGone(t) {
+			t.Error("background sleep survived the deadline")
 		}
 	})
 }

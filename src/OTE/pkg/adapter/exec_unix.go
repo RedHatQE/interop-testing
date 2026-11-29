@@ -30,10 +30,12 @@ func runCommand(ctx context.Context, cmd *exec.Cmd) error {
 	})
 	err := cmd.Wait()
 	if !stop() {
+		// Cancellation ran: the run hit its deadline while draining, so
+		// the leader's exit status is not trustworthy (e.g. a leader that
+		// exited 2 while a descendant held the pipe must not read as a
+		// skip). Report the deadline itself.
 		<-cancelled
-		if err == nil {
-			return ctx.Err()
-		}
+		return ctx.Err()
 	} else if errors.Is(err, exec.ErrWaitDelay) {
 		// WaitDelay can expire before the scenario deadline when a
 		// descendant is still holding the output pipe open.
