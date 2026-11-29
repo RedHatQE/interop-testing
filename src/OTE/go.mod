@@ -1,9 +1,9 @@
-module github.com/stolostron/cluster-lifecycle-e2e/openshift-tests-ext
+module github.com/RedHatQE/interop-testing/src/OTE
 
 go 1.23.0
 
 require (
-	github.com/openshift-eng/openshift-tests-extension v0.0.0-20241127000000-000000000000
+	github.com/openshift-eng/openshift-tests-extension v0.0.0-20261026111431-8782e72e5a1f
 	github.com/spf13/cobra v1.8.1
 )
 
@@ -18,5 +18,4 @@ require (
 	google.golang.org/genproto/googleapis/api v0.0.0-20240528184218-531527333157 // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20240924160255-9d4c2d233b61 // indirect
 	google.golang.org/protobuf v1.35.1 // indirect
-	gopkg.in/yaml.v3 v3.0.1 // indirect
 )

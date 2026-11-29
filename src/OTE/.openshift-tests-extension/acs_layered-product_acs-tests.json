@@ -1,0 +1,133 @@
+[
+  {
+    "name": "[sig-acs-vulnerability] ACS e2e harness is wired",
+    "labels": {
+      "ACS-E2E": {},
+      "SMOKE": {}
+    },
+    "tags": {
+      "category": "acs-vulnerability",
+      "product": "acs"
+    },
+    "resources": {
+      "isolation": {}
+    },
+    "source": "acs:layered-product:acs-tests",
+    "lifecycle": "informing",
+    "environmentSelector": {}
+  },
+  {
+    "name": "[sig-acs-vulnerability] Scanner reports image vulnerabilities",
+    "labels": {
+      "ACS-E2E": {}
+    },
+    "tags": {
+      "category": "acs-vulnerability",
+      "product": "acs"
+    },
+    "resources": {
+      "isolation": {}
+    },
+    "source": "acs:layered-product:acs-tests",
+    "lifecycle": "informing",
+    "environmentSelector": {}
+  },
+  {
+    "name": "[sig-acs-compliance] compliance harness is wired",
+    "labels": {
+      "ACS-E2E": {},
+      "SMOKE": {}
+    },
+    "tags": {
+      "category": "acs-compliance",
+      "product": "acs"
+    },
+    "resources": {
+      "isolation": {}
+    },
+    "source": "acs:layered-product:acs-tests",
+    "lifecycle": "informing",
+    "environmentSelector": {}
+  },
+  {
+    "name": "[sig-acs-compliance] compliance scan produces results",
+    "labels": {
+      "ACS-E2E": {}
+    },
+    "tags": {
+      "category": "acs-compliance",
+      "product": "acs"
+    },
+    "resources": {
+      "isolation": {}
+    },
+    "source": "acs:layered-product:acs-tests",
+    "lifecycle": "informing",
+    "environmentSelector": {}
+  },
+  {
+    "name": "[sig-acs-network] network graph renders flows",
+    "labels": {
+      "ACS-E2E": {}
+    },
+    "tags": {
+      "category": "acs-network",
+      "product": "acs"
+    },
+    "resources": {
+      "isolation": {}
+    },
+    "source": "acs:layered-product:acs-tests",
+    "lifecycle": "informing",
+    "environmentSelector": {}
+  },
+  {
+    "name": "[sig-acs-network] network policy simulation applies",
+    "labels": {
+      "ACS-E2E": {}
+    },
+    "tags": {
+      "category": "acs-network",
+      "product": "acs"
+    },
+    "resources": {
+      "isolation": {}
+    },
+    "source": "acs:layered-product:acs-tests",
+    "lifecycle": "informing",
+    "environmentSelector": {}
+  },
+  {
+    "name": "[sig-acs-admission] admission harness is wired",
+    "labels": {
+      "ACS-E2E": {},
+      "SMOKE": {}
+    },
+    "tags": {
+      "category": "acs-admission",
+      "product": "acs"
+    },
+    "resources": {
+      "isolation": {}
+    },
+    "source": "acs:layered-product:acs-tests",
+    "lifecycle": "informing",
+    "environmentSelector": {}
+  },
+  {
+    "name": "[sig-acs-admission] admission controller blocks a violating deployment",
+    "labels": {
+      "ACS-E2E": {}
+    },
+    "tags": {
+      "category": "acs-admission",
+      "product": "acs"
+    },
+    "resources": {
+      "isolation": {}
+    },
+    "source": "acs:layered-product:acs-tests",
+    "lifecycle": "informing",
+    "environmentSelector": {}
+  }
+]

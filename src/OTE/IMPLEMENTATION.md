@@ -5,10 +5,10 @@ single Go binary that exposes the interop test catalogs for five Red Hat layered
 products — **ACM, Quay, ACS, ODF, CNV** — using a **scenario‑JSON‑driven**
 architecture with a generic exec adapter (no Ginkgo).
 
-- **Module:** `github.com/stolostron/cluster-lifecycle-e2e/openshift-tests-ext`
-- **Binary / project root:** `ote--interop` / `interop/test/ote/`
-- **Go:** 1.23+ · **OTE framework:** `github.com/openshift-eng/openshift-tests-extension`
-- **Totals:** 5 components · **47 tests** · **34 suites**
+- **Module:** `github.com/RedHatQE/interop-testing/src/OTE`
+- **Binary / project root:** `ote--interop` / `src/OTE/` (in this repository)
+- **Go:** 1.23+ · **OTE framework:** `github.com/openshift-eng/openshift-tests-extension` (published pseudo‑version pin)
+- **Totals:** 5 components · **49 tests** · **34 suites**
 
 > Companion doc: `README.md` (quick‑start oriented). This file is the deep
 > implementation reference and the current source‑of‑truth catalog snapshot.
@@ -45,8 +45,7 @@ registry -> DefaultExtensionCommands              # info / list / run-suite / ru
 ## 2. Repository layout
 
 ```
-interop/test/ote/                          # PROJECT ROOT (go.mod)
-├── ote--interop                           # compiled binary (build artifact)
+src/OTE/                                  # PROJECT ROOT (go.mod)
 ├── go.mod / go.sum
 ├── Makefile
 ├── README.md                              # quick-start
@@ -74,7 +73,7 @@ interop/test/ote/                          # PROJECT ROOT (go.mod)
 > `scenarios/` is embedded and drives the binary. `test-suites/` holds on-disk
 > runner assets (scripts, configs) that scenario `command`s will exec; it is
 > **not** embedded and **not yet referenced** by any scenario. Its runtime
-> location is given by `OTE_TEST_SUITES_DIR` (see §9).
+> location is given by `OTE__TS__DIR` (see §9).
 
 ---
 
@@ -86,8 +85,8 @@ component** (used when `--component` is omitted). All others require
 
 | Component identifier (`--component`) | Dir | Tests | Suites | Upstream reference (modeled, not pulled) |
 |--------------------------------------|-----|-------|--------|------------------------------------------|
-| `acm:layered-product:acm-tests` (default) | `scenarios/acm/` | 16 | 11 | ACM / `stolostron`; OPP upgrade commands script |
-| `quay:layered-product:quay-tests` | `scenarios/quay/` | 7 | 5 | `quay/quay` web Playwright e2e |
+| `acm:layered-product:acm-tests` (default) | `scenarios/acm/` | 17 | 11 | ACM / `stolostron`; OPP upgrade commands script |
+| `quay:layered-product:quay-tests` | `scenarios/quay/` | 8 | 5 | `quay/quay` web Playwright e2e |
 | `acs:layered-product:acs-tests` | `scenarios/acs/` | 8 | 6 | `stackrox/stackrox` qa-tests-backend |
 | `odf:layered-product:odf-tests` | `scenarios/odf/` | 9 | 6 | `red-hat-storage/ocs-ci` (pytest) |
 | `cnv:layered-product:cnv-tests` | `scenarios/cnv/` | 7 | 6 | KubeVirt / OpenShift Virtualization |
@@ -188,68 +187,69 @@ CEL variables: `source`, `name`, `originalName`, `labels` (list), `tags` (map),
 |-------|-----------|
 | `acm/opp` | `labels.exists(l, l=="OPP")` |
 | `acm/virt` | `labels.exists(l, l=="ACM-VIRT")` |
-| `acm/upgrade` | `tags["category"] == "acm-upgrade"` |
-| `acm/policy` | `tags["category"] == "acm-policy"` |
-| `acm/policy-set` | `tags["category"] == "acm-policy-set"` |
+| `acm/upgrade` | `"category" in tags && tags["category"] == "acm-upgrade"` |
+| `acm/policy` | `"category" in tags && tags["category"] == "acm-policy"` |
+| `acm/policy-set` | `"category" in tags && tags["category"] == "acm-policy-set"` |
 | `acm/policy-set/opp-bundle/deployment` | `"TS" in tags && tags["TS"] == "policy-set/opp-bundle/deployment"` |
-| `acm/lifecycle` | `tags["category"] == "acm-lifecycle"` |
-| `acm/e2e` | `tags["category"] == "acm-e2e"` |
-| `acm/gre` | `tags["category"] == "acm-gre"` |
+| `acm/lifecycle` | `"category" in tags && tags["category"] == "acm-lifecycle"` |
+| `acm/e2e` | `"category" in tags && tags["category"] == "acm-e2e"` |
+| `acm/gre` | `"category" in tags && tags["category"] == "acm-gre"` |
 | `acm/smoke` | `labels.exists(l, l=="SMOKE")` |
-| `acm/policy-smoke` | `tags["category"]=="acm-policy" && labels.exists(l,l=="SMOKE")` |
+| `acm/policy-smoke` | `"category" in tags && tags["category"]=="acm-policy" && labels.exists(l,l=="SMOKE")` |
 
 > The `acm/policy-set/opp-bundle/deployment` suite selects on a **custom tag**
 > (`TS`). Because `TS` is an *optional* tag (not on every spec), its qualifier
 > must guard key existence with `"TS" in tags && …` — a bare `tags["TS"] == …`
-> errors with `no such key: TS` on specs that lack it. (Always-present tags like
-> `product`/`category` don't need the guard.)
+> errors with `no such key: TS` on specs that lack it. `category` is optional
+> too, so every category-based qualifier carries the same `"category" in tags`
+> guard; only `product` is always present and needs none.
 
 ### Quay — `quay:layered-product:quay-tests` (5)
 | Suite | Qualifier |
 |-------|-----------|
 | `quay/web-e2e` | `labels.exists(l, l=="QUAY-E2E")` |
 | `quay/opp` | `labels.exists(l, l=="OPP")` |
-| `quay/repository` | `tags["category"] == "quay-repository"` |
-| `quay/organization` | `tags["category"] == "quay-organization"` |
-| `quay/robot` | `tags["category"] == "quay-robot"` |
+| `quay/repository` | `"category" in tags && tags["category"] == "quay-repository"` |
+| `quay/organization` | `"category" in tags && tags["category"] == "quay-organization"` |
+| `quay/robot` | `"category" in tags && tags["category"] == "quay-robot"` |
 
 ### ACS — `acs:layered-product:acs-tests` (6)
 | Suite | Qualifier |
 |-------|-----------|
 | `acs/qa-e2e` | `labels.exists(l, l=="ACS-E2E")` |
-| `acs/vulnerability` | `tags["category"] == "acs-vulnerability"` |
-| `acs/compliance` | `tags["category"] == "acs-compliance"` |
-| `acs/network` | `tags["category"] == "acs-network"` |
-| `acs/admission` | `tags["category"] == "acs-admission"` |
+| `acs/vulnerability` | `"category" in tags && tags["category"] == "acs-vulnerability"` |
+| `acs/compliance` | `"category" in tags && tags["category"] == "acs-compliance"` |
+| `acs/network` | `"category" in tags && tags["category"] == "acs-network"` |
+| `acs/admission` | `"category" in tags && tags["category"] == "acs-admission"` |
 | `acs/smoke` | `labels.exists(l, l=="SMOKE")` |
 
 ### ODF — `odf:layered-product:odf-tests` (6)
 | Suite | Qualifier |
 |-------|-----------|
 | `odf/ocs-ci` | `labels.exists(l, l=="ODF-E2E")` |
-| `odf/block` | `tags["category"] == "odf-block"` |
-| `odf/file` | `tags["category"] == "odf-file"` |
-| `odf/object` | `tags["category"] == "odf-object"` |
-| `odf/cephhealth` | `tags["category"] == "odf-cephhealth"` |
+| `odf/block` | `"category" in tags && tags["category"] == "odf-block"` |
+| `odf/file` | `"category" in tags && tags["category"] == "odf-file"` |
+| `odf/object` | `"category" in tags && tags["category"] == "odf-object"` |
+| `odf/cephhealth` | `"category" in tags && tags["category"] == "odf-cephhealth"` |
 | `odf/smoke` | `labels.exists(l, l=="SMOKE")` |
 
 ### CNV — `cnv:layered-product:cnv-tests` (6)
 | Suite | Qualifier |
 |-------|-----------|
 | `cnv/e2e` | `labels.exists(l, l=="CNV-E2E")` |
-| `cnv/vm` | `tags["category"] == "cnv-vm"` |
-| `cnv/storage` | `tags["category"] == "cnv-storage"` |
-| `cnv/network` | `tags["category"] == "cnv-network"` |
-| `cnv/migration` | `tags["category"] == "cnv-migration"` |
+| `cnv/vm` | `"category" in tags && tags["category"] == "cnv-vm"` |
+| `cnv/storage` | `"category" in tags && tags["category"] == "cnv-storage"` |
+| `cnv/network` | `"category" in tags && tags["category"] == "cnv-network"` |
+| `cnv/migration` | `"category" in tags && tags["category"] == "cnv-migration"` |
 | `cnv/smoke` | `labels.exists(l, l=="SMOKE")` |
 
 ---
 
-## 8. Full test catalog (current snapshot — 47 tests)
+## 8. Full test catalog (current snapshot — 49 tests)
 
 Format: `category | labels | name`.
 
-### ACM (16)
+### ACM (17)
 ```
 acm-upgrade     OPP,SMOKE        [sig-acm-upgrade] ACM upgrade harness is wired
 acm-upgrade     OPP              [sig-acm-upgrade] ACM subscription targets an upgrade channel
@@ -267,13 +267,16 @@ acm-lifecycle   OPP,SMOKE        [sig-acm-lifecycle] lifecycle harness is wired
 acm-lifecycle   OPP              [sig-acm-lifecycle] managed cluster create and destroy
 acm-policy-set  OPP,SMOKE        [sig-acm-policy-set] policy-set harness is wired
 acm-policy-set  OPP              [sig-acm-policy-set] PolicySet applies grouped policies
+acm-policy-set  OPP,SMOKE        [sig-acm-policy-set] Security scan of container images in ACS app deployment
 ```
 
 > Custom tags on ACM specs (not shown above): the `acm-upgrade` wired test carries
-> `tier=0, owner=interop-qe`; both `acm-policy-set` tests carry
-> `TS=policy-set/opp-bundle/deployment`.
+> `tier=0, owner=interop-qe`; the `acm-policy-set` tests carry
+> `TS=policy-set/opp-bundle/deployment` (two) and
+> `TS=policy-set/security-scan/ctr-img/acs/app-deployment` (the security-scan
+> runner; it `skipIfEnvUnset` `KUBECONFIG`).
 
-### Quay (7) — all `OPP`,`QUAY-E2E`
+### Quay (8) — `OPP`,`QUAY-E2E` unless noted
 ```
 quay-repository    [sig-quay-repository] Quay web e2e harness is wired   (+SMOKE)
 quay-repository    [sig-quay-repository] create and browse a repository
@@ -282,6 +285,7 @@ quay-organization  [sig-quay-organization] create an organization
 quay-organization  [sig-quay-organization] manage team membership
 quay-robot         [sig-quay-robot] create a robot account
 quay-robot         [sig-quay-robot] grant robot repository permissions
+quay-smoke         [sig-quay-smoke] Quay registry integration with ACS and ODF   (OPP,SMOKE; real runner)
 ```
 
 ### ACS (8) — all `ACS-E2E`
@@ -325,7 +329,7 @@ cnv-migration  [sig-cnv-migration] live migration completes
 ## 9. Build
 
 ```bash
-cd interop/test/ote
+cd src/OTE
 make build         # -> ./ote--interop
 ```
 
@@ -340,18 +344,18 @@ GO_COMPLIANCE_POLICY="exempt_all" go build -ldflags "$(LDFLAGS)" -o ote--interop
 - `LDFLAGS` stamp version metadata into the OTE framework's `pkg/version`.
 - Other targets: `make clean`, `make test`, `make list`, `make validate`.
 
-**Runtime assets (`OTE_TEST_SUITES_DIR`):** the Makefile exports
-`OTE_TEST_SUITES_DIR ?= $(HOME)/ote` (override with `make OTE_TEST_SUITES_DIR=/path …`).
+**Runtime assets (`OTE__TS__DIR`):** the Makefile exports
+`OTE__TS__DIR ?= $(PWD)/test-suites` (override with `make OTE__TS__DIR=/path …`).
 It's the base directory where `test-suites/<product>/…` runner assets are expected
 at runtime; scenario `command`/`workDir` reference it (e.g.
-`${OTE_TEST_SUITES_DIR}/acm/policy-set/opp-bundle/deployment`). In CI the image
-should copy `test-suites/` to that path. Only `make`-driven runs inherit the
-export — for a direct `./ote--interop` run, export it in your shell. *(No scenario
-references it yet; it's scaffolding.)*
+`${OTE__TS__DIR}/acm/policy-set/opp-bundle/deployment`). The CI image ships
+`test-suites/` at `/home/ote/test-suites` with `OTE__TS__DIR` set accordingly.
+Only `make`-driven runs inherit the export — for a direct `./ote--interop` run,
+export it in your shell. The three production runners are wired; the remaining
+directories are scaffold.
 
-**go.mod note:** currently uses
-`replace github.com/openshift-eng/openshift-tests-extension => ../../../`
-(local checkout). Must be replaced with a published pin for CI.
+**go.mod note:** `github.com/openshift-eng/openshift-tests-extension` is pinned
+to a published pseudo‑version (no local `replace`); the tree is CI‑cloneable.
 
 ---
 
@@ -423,19 +427,20 @@ does not provide them.
 
 Relative to the `chaos-tests-extension` reference:
 
-- [ ] Drop the local `replace` in `go.mod`; pin a published OTE version
-      (CI‑cloneable).
+- [x] Pin a published OTE version in `go.mod` (no local `replace`);
+      CI‑cloneable.
 - [ ] Generate and commit `update` snapshots
       (`.openshift-tests-extension/*.json` integrity guards) via
       `./ote--interop update`.
-- [ ] Replace placeholder `command`s with real upstream runners.
-- [ ] CI packaging: `images/Dockerfile.ci`, `ote_wrapper.sh`, gzip the binary,
-      and `openshift/release` ci-operator + Prow config.
-- [ ] Add `OWNERS` / `LICENSE`.
+- [ ] Replace placeholder `command`s with real upstream runners (the three
+      `test-suites/**/ote.sh` production runners are wired).
+- [ ] `openshift/release` ci-operator config to build and publish the
+      `ote-interop` image from `context_dir: src/OTE`.
 - [x] Custom JSON tags beyond `product`/`category` (the `tags` field) — **done**.
-- [ ] Wire `test-suites/<product>/…` into scenario `command`/`workDir` via
-      `OTE_TEST_SUITES_DIR`, and copy `test-suites/` into the CI image.
+- [x] Wire `test-suites/<product>/…` into scenario `command`/`workDir` via
+      `OTE__TS__DIR`, and copy `test-suites/` into the CI image — **done**
+      (`images/Dockerfile.ci`).
 
 ---
 
-*Snapshot generated from the live binary: 5 components, 47 tests, 34 suites.*
+*Snapshot generated from the live binary: 5 components, 49 tests, 34 suites.*

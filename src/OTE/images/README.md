@@ -6,13 +6,16 @@ Production container image for the ote--interop binary.
 
 ### Build
 
+The build context is the OTE directory itself (`src/OTE`), matching the
+openshift/release ci-operator `context_dir`:
+
 ```bash
 # From repository root
-docker build -f interop/test/ote/images/Dockerfile.ci -t ote-interop:latest .
+docker build -f src/OTE/images/Dockerfile.ci -t ote-interop:latest src/OTE
 
-# Or from ote directory
-cd interop/test/ote
-docker build -f images/Dockerfile.ci -t ote-interop:latest ../../..
+# Or from the OTE directory
+cd src/OTE
+docker build -f images/Dockerfile.ci -t ote-interop:latest .
 ```
 
 ### Run
@@ -28,22 +31,24 @@ docker run --rm ote-interop:latest list tests --output names
 docker run --rm \
   -v ~/.kube/config:/tmp/kubeconfig:ro \
   -e KUBECONFIG=/tmp/kubeconfig \
-  ote-interop:latest run-suite acm/smoke
+  ote-interop:latest run-suite acm/opp
 ```
 
 ### Image Contents
 
-- **Binary:** `/usr/local/bin/ote--interop`
-- **Test-suites:** `/opt/ote/test-suites/`
-- **Environment:** `OTE_TEST_SUITES_DIR=/opt/ote/test-suites`
+- **Binary:** `/home/ote/bin/ote--interop`
+- **Test-suites:** `/home/ote/test-suites/`
+- **Environment:** `OTE__TS__DIR=/home/ote/test-suites`
 
 ### For CI
 
-The image is built in openshift/release via ci-operator:
+The image is built in openshift/release via ci-operator (repository PR adds the
+source; the release config follows):
 
 ```yaml
 images:
-- dockerfile_path: interop/test/ote/images/Dockerfile.ci
+- context_dir: src/OTE
+  dockerfile_path: images/Dockerfile.ci
   to: ote-interop
 ```
 
@@ -51,6 +56,6 @@ The binary is extracted and used in test steps:
 
 ```bash
 oc image extract "${OTE_INTEROP_IMAGE}" \
-  --path /usr/local/bin/ote--interop:/usr/local/bin/ \
+  --path /home/ote/bin/ote--interop:/home/ote/bin/ \
   --confirm
 ```

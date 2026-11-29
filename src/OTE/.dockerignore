@@ -1,5 +1,5 @@
 # Build artifacts
-ote--interop
+/ote--interop
 *.exe
 *.dll
 *.so

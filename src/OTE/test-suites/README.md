@@ -61,7 +61,7 @@ Scenarios reference test-suites via `workDir` and `command`:
   "name": "[sig-acm-policy-set] PolicySet applies grouped policies",
   "product": "acm",
   "category": "acm-policy-set",
-  "workDir": "${OTE_TEST_SUITES_DIR}/acm/policy-set/opp-bundle/deployment",
+  "workDir": "${OTE__TS__DIR}/acm/policy-set/opp-bundle/deployment",
   "command": ["bash", "ote.sh"],
   "skipIfEnvUnset": ["KUBECONFIG"]
 }
@@ -69,29 +69,31 @@ Scenarios reference test-suites via `workDir` and `command`:
 
 ## Runtime Environment
 
-**`OTE_TEST_SUITES_DIR`** must point to this directory at runtime:
+**`OTE__TS__DIR`** must point to this directory at runtime:
 
 ```bash
 # Local development
-export OTE_TEST_SUITES_DIR="/home/user/ote-interop/test-suites"
+export OTE__TS__DIR="/home/user/ote-interop/test-suites"
 make test
 
 # CI (Dockerfile.ci should copy test-suites to this location)
-COPY test-suites /opt/ote/test-suites
-ENV OTE_TEST_SUITES_DIR=/opt/ote/test-suites
+COPY test-suites /home/ote/test-suites
+ENV OTE__TS__DIR=/home/ote/test-suites
 ```
 
-Default: `$HOME/ote` (can be overridden via Makefile or environment)
+Default: `$(PWD)/test-suites` in the OTE directory (the Makefile exports it;
+override with `make OTE__TS__DIR=/path ...`)
 
 ## Script Requirements
 
 Each `ote.sh` must:
 
-1. ✅ **Exit 0 on success**, non-zero on failure
+1. ✅ **Exit 0 on success**, 2 to report a skip (the adapter maps it to a
+   skipped test result), any other non-zero on failure
 2. ✅ **Print clear status messages** (INFO/PASS/FAIL/SKIP)
 3. ✅ **Handle missing dependencies gracefully** (skip if not applicable)
 4. ✅ **Be idempotent** (safe to run multiple times)
-5. ✅ **Follow bash best practices** (`set -euo pipefail`)
+5. ✅ **Follow bash best practices** (`set -euxo pipefail`)
 
 **Example:**
 
@@ -145,7 +147,7 @@ exit 0
      "name": "[sig-acm-new-area] Description",
      "product": "acm",
      "category": "acm-new-area",
-     "workDir": "${OTE_TEST_SUITES_DIR}/acm/new-area/new-test",
+     "workDir": "${OTE__TS__DIR}/acm/new-area/new-test",
      "command": ["bash", "ote.sh"]
    }
    ```
@@ -159,7 +161,7 @@ exit 0
 
 ```bash
 # Set environment
-export OTE_TEST_SUITES_DIR="$(pwd)/test-suites"
+export OTE__TS__DIR="$(pwd)/test-suites"
 export KUBECONFIG=~/.kube/config
 
 # Run specific test

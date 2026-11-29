@@ -10,9 +10,9 @@ every test is a JSON `ScenarioSpec` that a generic exec adapter turns into an OT
 test spec and runs as a subprocess. There is **no Ginkgo** and no per‑product Go
 test code — products are *data*.
 
-- **Module:** `github.com/stolostron/cluster-lifecycle-e2e/openshift-tests-ext`
+- **Module:** `github.com/RedHatQE/interop-testing/src/OTE`
 - **Binary:** `ote--interop`
-- **Project root:** `interop/test/ote/`
+- **Project root:** `src/OTE/` (in this repository)
 - **Go:** 1.23+
 
 ---
@@ -68,8 +68,7 @@ Three ideas:
 ## Directory layout
 
 ```
-interop/test/ote/                         # PROJECT ROOT (go.mod here)
-├── ote--interop                          # the compiled binary (build artifact)
+src/OTE/                                  # PROJECT ROOT (go.mod here)
 ├── go.mod / go.sum
 ├── Makefile                              # build / test / list / validate targets
 ├── cmd/
@@ -104,8 +103,8 @@ component; the others require `--component`.
 
 | Component (`--component`) | Tests | Upstream reference |
 |---------------------------|-------|--------------------|
-| `acm:layered-product:acm-tests`  (default) | 12 | ACM / `stolostron`; OPP upgrade commands script |
-| `quay:layered-product:quay-tests` | 7 | `quay/quay` web Playwright e2e |
+| `acm:layered-product:acm-tests`  (default) | 17 | ACM / `stolostron`; OPP upgrade commands script |
+| `quay:layered-product:quay-tests` | 8 | `quay/quay` web Playwright e2e |
 | `acs:layered-product:acs-tests`   | 8 | `stackrox/stackrox` qa-tests-backend |
 | `odf:layered-product:odf-tests`   | 9 | `red-hat-storage/ocs-ci` (pytest) |
 | `cnv:layered-product:cnv-tests`   | 7 | Container‑native Virtualization / KubeVirt |
@@ -173,7 +172,9 @@ For each scenario it builds an `ExtensionTestSpec` whose `Run`/`RunParallel`:
 2. Applies `timeout` via `context.WithTimeout`.
 3. Execs `command` with `os.Environ()` + `env`, in `workDir`, capturing
    combined stdout/stderr into the result `Output`.
-4. Maps exit code: `0` → `passed`, non‑zero → `failed` (error recorded).
+4. Maps exit code: `0` → `passed`, `2` → `skipped` (the adapter's skip
+   signal for a test that legitimately cannot run in the current
+   environment), any other non‑zero → `failed` (error recorded).
 
 It also sets `Lifecycle`, `Timeout`, tags (`product`,`category`), `Labels`, and
 `Include` (env gating) from the JSON. Validation: `name`, `product`, and
@@ -187,7 +188,7 @@ Tests are classified on **three independent axes**, then suites select across th
 
 | Axis | Mechanism | Examples | How to query (CEL) |
 |------|-----------|----------|--------------------|
-| **Product / area** | **tag** | `product=acm`, `category=acm-policy` | `tags["category"] == "acm-policy"` |
+| **Product / area** | **tag** | `product=acm`, `category=acm-policy` | `"category" in tags && tags["category"] == "acm-policy"` |
 | **Scenario / bundle** | **label** | `OPP`, `ACM-VIRT` | `labels.exists(l, l=="OPP")` |
 | **Depth** | **label** | `SMOKE` | `labels.exists(l, l=="SMOKE")` |
 
@@ -219,50 +220,50 @@ Qualifiers below omit the auto‑added `source == "<id>"` guard.
 |-------|-----------|
 | `acm/opp` | `labels.exists(l, l=="OPP")` |
 | `acm/virt` | `labels.exists(l, l=="ACM-VIRT")` |
-| `acm/upgrade` | `tags["category"] == "acm-upgrade"` |
-| `acm/policy` | `tags["category"] == "acm-policy"` |
-| `acm/e2e` | `tags["category"] == "acm-e2e"` |
-| `acm/gre` | `tags["category"] == "acm-gre"` |
+| `acm/upgrade` | `"category" in tags && tags["category"] == "acm-upgrade"` |
+| `acm/policy` | `"category" in tags && tags["category"] == "acm-policy"` |
+| `acm/e2e` | `"category" in tags && tags["category"] == "acm-e2e"` |
+| `acm/gre` | `"category" in tags && tags["category"] == "acm-gre"` |
 | `acm/smoke` | `labels.exists(l, l=="SMOKE")` |
-| `acm/policy-smoke` | `tags["category"]=="acm-policy" && labels.exists(l,l=="SMOKE")` |
+| `acm/policy-smoke` | `"category" in tags && tags["category"]=="acm-policy" && labels.exists(l,l=="SMOKE")` |
 
 ### Quay — `quay:layered-product:quay-tests`
 | Suite | Qualifier |
 |-------|-----------|
 | `quay/web-e2e` | `labels.exists(l, l=="QUAY-E2E")` |
 | `quay/opp` | `labels.exists(l, l=="OPP")` |
-| `quay/repository` | `tags["category"] == "quay-repository"` |
-| `quay/organization` | `tags["category"] == "quay-organization"` |
-| `quay/robot` | `tags["category"] == "quay-robot"` |
+| `quay/repository` | `"category" in tags && tags["category"] == "quay-repository"` |
+| `quay/organization` | `"category" in tags && tags["category"] == "quay-organization"` |
+| `quay/robot` | `"category" in tags && tags["category"] == "quay-robot"` |
 
 ### ACS — `acs:layered-product:acs-tests`
 | Suite | Qualifier |
 |-------|-----------|
 | `acs/qa-e2e` | `labels.exists(l, l=="ACS-E2E")` |
-| `acs/vulnerability` | `tags["category"] == "acs-vulnerability"` |
-| `acs/compliance` | `tags["category"] == "acs-compliance"` |
-| `acs/network` | `tags["category"] == "acs-network"` |
-| `acs/admission` | `tags["category"] == "acs-admission"` |
+| `acs/vulnerability` | `"category" in tags && tags["category"] == "acs-vulnerability"` |
+| `acs/compliance` | `"category" in tags && tags["category"] == "acs-compliance"` |
+| `acs/network` | `"category" in tags && tags["category"] == "acs-network"` |
+| `acs/admission` | `"category" in tags && tags["category"] == "acs-admission"` |
 | `acs/smoke` | `labels.exists(l, l=="SMOKE")` |
 
 ### ODF — `odf:layered-product:odf-tests`
 | Suite | Qualifier |
 |-------|-----------|
 | `odf/ocs-ci` | `labels.exists(l, l=="ODF-E2E")` |
-| `odf/block` | `tags["category"] == "odf-block"` |
-| `odf/file` | `tags["category"] == "odf-file"` |
-| `odf/object` | `tags["category"] == "odf-object"` |
-| `odf/cephhealth` | `tags["category"] == "odf-cephhealth"` |
+| `odf/block` | `"category" in tags && tags["category"] == "odf-block"` |
+| `odf/file` | `"category" in tags && tags["category"] == "odf-file"` |
+| `odf/object` | `"category" in tags && tags["category"] == "odf-object"` |
+| `odf/cephhealth` | `"category" in tags && tags["category"] == "odf-cephhealth"` |
 | `odf/smoke` | `labels.exists(l, l=="SMOKE")` |
 
 ### CNV — `cnv:layered-product:cnv-tests`
 | Suite | Qualifier |
 |-------|-----------|
 | `cnv/e2e` | `labels.exists(l, l=="CNV-E2E")` |
-| `cnv/vm` | `tags["category"] == "cnv-vm"` |
-| `cnv/storage` | `tags["category"] == "cnv-storage"` |
-| `cnv/network` | `tags["category"] == "cnv-network"` |
-| `cnv/migration` | `tags["category"] == "cnv-migration"` |
+| `cnv/vm` | `"category" in tags && tags["category"] == "cnv-vm"` |
+| `cnv/storage` | `"category" in tags && tags["category"] == "cnv-storage"` |
+| `cnv/network` | `"category" in tags && tags["category"] == "cnv-network"` |
+| `cnv/migration` | `"category" in tags && tags["category"] == "cnv-migration"` |
 | `cnv/smoke` | `labels.exists(l, l=="SMOKE")` |
 
 ---
@@ -270,7 +271,7 @@ Qualifiers below omit the auto‑added `source == "<id>"` guard.
 ## Building
 
 ```bash
-cd interop/test/ote
+cd src/OTE
 make build        # -> ./ote--interop
 ```
 
@@ -286,10 +287,8 @@ binary — **do not set it globally**.
 Other targets: `make clean`, `make test` (runs the default suite),
 `make list`, `make validate` (info + list tests + list suites).
 
-> **Note:** `go.mod` currently has
-> `replace github.com/openshift-eng/openshift-tests-extension => ../../../`
-> so it builds against your local OTE checkout. For CI this must be dropped in
-> favor of a published pin (see [Remaining work](#remaining-work-to-be-productionci-ready)).
+The `openshift-eng/openshift-tests-extension` dependency is pinned to a
+published pseudo‑version in `go.mod`, so the tree is CI‑cloneable as is.
 
 ---
 
@@ -404,18 +403,18 @@ already be present on that image/pod — origin does not supply them.
 This project implements the OTE protocol and the scenario‑JSON model, but a few
 items from the `chaos-tests-extension` reference are not done yet:
 
-- [ ] **Drop the local `replace`** in `go.mod`; pin a published
-      `openshift-eng/openshift-tests-extension` version so the tree is
-      CI‑cloneable.
+- [x] **Pin a published `openshift-eng/openshift-tests-extension` version**
+      (no local `replace`); the tree is CI‑cloneable.
+- [x] **CI image** — `images/Dockerfile.ci` (multi‑stage, UBI9) builds the
+      binary and ships `test-suites/` at `/home/ote/test-suites`.
+- [ ] **`openshift/release` ci-operator config** — build and publish the
+      `ote-interop` image from `context_dir: src/OTE`.
 - [ ] **`update` snapshots** — run `./ote--interop update` and commit the
       generated `.openshift-tests-extension/*.json` integrity guards.
-- [ ] **Real runners** — scenario `command`s are placeholders
-      (`echo`/sample `oc`/`pnpm`/`roxctl`). Replace with the real upstream
-      invocations (Playwright, ocs-ci pytest, roxctl/qa-tests-backend, the ACM
-      upgrade script).
-- [ ] **CI packaging** — `images/Dockerfile.ci`, an `ote_wrapper.sh`, gzip the
-      binary, and the `openshift/release` ci-operator + Prow config.
-- [ ] **`OWNERS` / `LICENSE`** per the external‑repo conventions.
+- [ ] **Real runners** — most scenario `command`s are placeholders
+      (`echo`/sample `oc`/`pnpm`/`roxctl`). The three production
+      `test-suites/**/ote.sh` runners are wired; replace the rest with the
+      real upstream invocations.
 
 ---
 

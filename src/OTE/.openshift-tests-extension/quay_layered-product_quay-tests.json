@@ -1,0 +1,140 @@
+[
+  {
+    "name": "[sig-quay-repository] Quay web e2e harness is wired",
+    "labels": {
+      "OPP": {},
+      "QUAY-E2E": {},
+      "SMOKE": {}
+    },
+    "tags": {
+      "category": "quay-repository",
+      "product": "quay"
+    },
+    "resources": {
+      "isolation": {}
+    },
+    "source": "quay:layered-product:quay-tests",
+    "lifecycle": "informing",
+    "environmentSelector": {}
+  },
+  {
+    "name": "[sig-quay-repository] create and browse a repository",
+    "labels": {
+      "OPP": {},
+      "QUAY-E2E": {}
+    },
+    "tags": {
+      "category": "quay-repository",
+      "product": "quay"
+    },
+    "resources": {
+      "isolation": {}
+    },
+    "source": "quay:layered-product:quay-tests",
+    "lifecycle": "informing",
+    "environmentSelector": {}
+  },
+  {
+    "name": "[sig-quay-repository] push and list image tags",
+    "labels": {
+      "OPP": {},
+      "QUAY-E2E": {}
+    },
+    "tags": {
+      "category": "quay-repository",
+      "product": "quay"
+    },
+    "resources": {
+      "isolation": {}
+    },
+    "source": "quay:layered-product:quay-tests",
+    "lifecycle": "informing",
+    "environmentSelector": {}
+  },
+  {
+    "name": "[sig-quay-organization] create an organization",
+    "labels": {
+      "OPP": {},
+      "QUAY-E2E": {}
+    },
+    "tags": {
+      "category": "quay-organization",
+      "product": "quay"
+    },
+    "resources": {
+      "isolation": {}
+    },
+    "source": "quay:layered-product:quay-tests",
+    "lifecycle": "informing",
+    "environmentSelector": {}
+  },
+  {
+    "name": "[sig-quay-organization] manage team membership",
+    "labels": {
+      "OPP": {},
+      "QUAY-E2E": {}
+    },
+    "tags": {
+      "category": "quay-organization",
+      "product": "quay"
+    },
+    "resources": {
+      "isolation": {}
+    },
+    "source": "quay:layered-product:quay-tests",
+    "lifecycle": "informing",
+    "environmentSelector": {}
+  },
+  {
+    "name": "[sig-quay-robot] create a robot account",
+    "labels": {
+      "OPP": {},
+      "QUAY-E2E": {}
+    },
+    "tags": {
+      "category": "quay-robot",
+      "product": "quay"
+    },
+    "resources": {
+      "isolation": {}
+    },
+    "source": "quay:layered-product:quay-tests",
+    "lifecycle": "informing",
+    "environmentSelector": {}
+  },
+  {
+    "name": "[sig-quay-robot] grant robot repository permissions",
+    "labels": {
+      "OPP": {},
+      "QUAY-E2E": {}
+    },
+    "tags": {
+      "category": "quay-robot",
+      "product": "quay"
+    },
+    "resources": {
+      "isolation": {}
+    },
+    "source": "quay:layered-product:quay-tests",
+    "lifecycle": "informing",
+    "environmentSelector": {}
+  },
+  {
+    "name": "[sig-quay-smoke] Quay registry integration with ACS and ODF",
+    "labels": {
+      "OPP": {},
+      "SMOKE": {}
+    },
+    "tags": {
+      "TS": "smoke/acs-odf/registry",
+      "category": "quay-smoke",
+      "product": "quay"
+    },
+    "resources": {
+      "isolation": {}
+    },
+    "source": "quay:layered-product:quay-tests",
+    "lifecycle": "informing",
+    "environmentSelector": {}
+  }
+]

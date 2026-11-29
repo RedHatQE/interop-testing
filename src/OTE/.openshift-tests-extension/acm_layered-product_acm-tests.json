@@ -1,0 +1,290 @@
+[
+  {
+    "name": "[sig-acm-upgrade] ACM upgrade harness is wired",
+    "labels": {
+      "OPP": {},
+      "SMOKE": {}
+    },
+    "tags": {
+      "category": "acm-upgrade",
+      "owner": "interop-qe",
+      "product": "acm",
+      "tier": "0"
+    },
+    "resources": {
+      "isolation": {}
+    },
+    "source": "acm:layered-product:acm-tests",
+    "lifecycle": "informing",
+    "environmentSelector": {}
+  },
+  {
+    "name": "[sig-acm-upgrade] ACM subscription targets an upgrade channel",
+    "labels": {
+      "OPP": {}
+    },
+    "tags": {
+      "category": "acm-upgrade",
+      "product": "acm"
+    },
+    "resources": {
+      "isolation": {}
+    },
+    "source": "acm:layered-product:acm-tests",
+    "lifecycle": "informing",
+    "environmentSelector": {
+      "include": "platform==\"aws\""
+    }
+  },
+  {
+    "name": "[sig-acm-upgrade] MultiClusterHub reports healthy after upgrade",
+    "labels": {
+      "OPP": {}
+    },
+    "tags": {
+      "category": "acm-upgrade",
+      "product": "acm"
+    },
+    "resources": {
+      "isolation": {}
+    },
+    "source": "acm:layered-product:acm-tests",
+    "lifecycle": "informing",
+    "environmentSelector": {
+      "include": "platform==\"aws\""
+    }
+  },
+  {
+    "name": "[sig-acm-policy] ACM policy harness is wired",
+    "labels": {
+      "OPP": {},
+      "SMOKE": {}
+    },
+    "tags": {
+      "category": "acm-policy",
+      "product": "acm"
+    },
+    "resources": {
+      "isolation": {}
+    },
+    "source": "acm:layered-product:acm-tests",
+    "lifecycle": "informing",
+    "environmentSelector": {}
+  },
+  {
+    "name": "[sig-acm-policy] ACM governance policy framework is installed",
+    "labels": {
+      "OPP": {}
+    },
+    "tags": {
+      "category": "acm-policy",
+      "product": "acm"
+    },
+    "resources": {
+      "isolation": {}
+    },
+    "source": "acm:layered-product:acm-tests",
+    "lifecycle": "informing",
+    "environmentSelector": {}
+  },
+  {
+    "name": "[sig-acm-e2e] ACM e2e harness is wired",
+    "labels": {
+      "OPP": {},
+      "SMOKE": {}
+    },
+    "tags": {
+      "category": "acm-e2e",
+      "product": "acm"
+    },
+    "resources": {
+      "isolation": {}
+    },
+    "source": "acm:layered-product:acm-tests",
+    "lifecycle": "informing",
+    "environmentSelector": {}
+  },
+  {
+    "name": "[sig-acm-e2e] ACM managed cluster import workflow succeeds",
+    "labels": {
+      "OPP": {}
+    },
+    "tags": {
+      "category": "acm-e2e",
+      "product": "acm"
+    },
+    "resources": {
+      "isolation": {}
+    },
+    "source": "acm:layered-product:acm-tests",
+    "lifecycle": "informing",
+    "environmentSelector": {}
+  },
+  {
+    "name": "[sig-acm-gre] ACM GRE harness is wired",
+    "labels": {
+      "OPP": {},
+      "SMOKE": {}
+    },
+    "tags": {
+      "category": "acm-gre",
+      "product": "acm"
+    },
+    "resources": {
+      "isolation": {}
+    },
+    "source": "acm:layered-product:acm-tests",
+    "lifecycle": "informing",
+    "environmentSelector": {}
+  },
+  {
+    "name": "[sig-acm-gre] ACM GRE reporting is enabled",
+    "labels": {
+      "OPP": {}
+    },
+    "tags": {
+      "category": "acm-gre",
+      "product": "acm"
+    },
+    "resources": {
+      "isolation": {}
+    },
+    "source": "acm:layered-product:acm-tests",
+    "lifecycle": "informing",
+    "environmentSelector": {}
+  },
+  {
+    "name": "[sig-acm-e2e] ACM+Virt harness is wired",
+    "labels": {
+      "ACM-VIRT": {},
+      "SMOKE": {}
+    },
+    "tags": {
+      "category": "acm-e2e",
+      "product": "acm"
+    },
+    "resources": {
+      "isolation": {}
+    },
+    "source": "acm:layered-product:acm-tests",
+    "lifecycle": "informing",
+    "environmentSelector": {}
+  },
+  {
+    "name": "[sig-acm-e2e] ACM imports a cluster running OpenShift Virtualization",
+    "labels": {
+      "ACM-VIRT": {}
+    },
+    "tags": {
+      "category": "acm-e2e",
+      "product": "acm"
+    },
+    "resources": {
+      "isolation": {}
+    },
+    "source": "acm:layered-product:acm-tests",
+    "lifecycle": "informing",
+    "environmentSelector": {}
+  },
+  {
+    "name": "[sig-acm-policy] ACM policy governs VirtualMachine resources",
+    "labels": {
+      "ACM-VIRT": {}
+    },
+    "tags": {
+      "category": "acm-policy",
+      "product": "acm"
+    },
+    "resources": {
+      "isolation": {}
+    },
+    "source": "acm:layered-product:acm-tests",
+    "lifecycle": "informing",
+    "environmentSelector": {}
+  },
+  {
+    "name": "[sig-acm-lifecycle] lifecycle harness is wired",
+    "labels": {
+      "OPP": {},
+      "SMOKE": {}
+    },
+    "tags": {
+      "category": "acm-lifecycle",
+      "product": "acm"
+    },
+    "resources": {
+      "isolation": {}
+    },
+    "source": "acm:layered-product:acm-tests",
+    "lifecycle": "informing",
+    "environmentSelector": {}
+  },
+  {
+    "name": "[sig-acm-lifecycle] managed cluster create and destroy",
+    "labels": {
+      "OPP": {}
+    },
+    "tags": {
+      "category": "acm-lifecycle",
+      "product": "acm"
+    },
+    "resources": {
+      "isolation": {}
+    },
+    "source": "acm:layered-product:acm-tests",
+    "lifecycle": "informing",
+    "environmentSelector": {}
+  },
+  {
+    "name": "[sig-acm-policy-set] policy-set harness is wired",
+    "labels": {
+      "OPP": {},
+      "SMOKE": {}
+    },
+    "tags": {
+      "TS": "policy-set/opp-bundle/deployment",
+      "category": "acm-policy-set",
+      "product": "acm"
+    },
+    "resources": {
+      "isolation": {}
+    },
+    "source": "acm:layered-product:acm-tests",
+    "lifecycle": "informing",
+    "environmentSelector": {}
+  },
+  {
+    "name": "[sig-acm-policy-set] PolicySet applies grouped policies",
+    "labels": {
+      "OPP": {}
+    },
+    "tags": {
+      "TS": "policy-set/opp-bundle/deployment",
+      "category": "acm-policy-set",
+      "product": "acm"
+    },
+    "resources": {
+      "isolation": {}
+    },
+    "source": "acm:layered-product:acm-tests",
+    "lifecycle": "informing",
+    "environmentSelector": {}
+  },
+  {
+    "name": "[sig-acm-policy-set] Security scan of container images in ACS app deployment",
+    "labels": {
+      "OPP": {}
+    },
+    "tags": {
+      "TS": "policy-set/security-scan/ctr-img/acs/app-deployment",
+      "category": "acm-policy-set",
+      "product": "acm"
+    },
+    "resources": {
+      "isolation": {}
+    },
+    "source": "acm:layered-product:acm-tests",
+    "lifecycle": "informing",
+    "environmentSelector": {}
+  }
+]

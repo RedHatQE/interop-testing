@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -137,7 +138,7 @@ func toSpec(sc ScenarioSpec) (*et.ExtensionTestSpec, error) {
 
 	scCopy := sc // capture by value for the closure
 	run := func(ctx context.Context) *et.ExtensionTestResult {
-		return runScenario(ctx, scCopy)
+		return runScenario(ctx, scCopy, timeout)
 	}
 
 	spec := &et.ExtensionTestSpec{
@@ -162,8 +163,12 @@ func lifecycle(s string) et.Lifecycle {
 	return et.LifecycleBlocking
 }
 
-// runScenario execs the scenario's command and maps the outcome to an OTE result.
-func runScenario(ctx context.Context, sc ScenarioSpec) *et.ExtensionTestResult {
+// runScenario execs the scenario's command and maps the outcome to an OTE
+// result. Exit code mapping: 0 -> passed, 2 -> skipped (this adapter's
+// convention for a test that legitimately cannot run in the current
+// environment), any other non-zero -> failed. timeout (already validated by
+// toSpec) caps the subprocess with a context deadline.
+func runScenario(ctx context.Context, sc ScenarioSpec, timeout time.Duration) *et.ExtensionTestResult {
 	start := time.Now()
 
 	// Skip if a required env var is missing.
@@ -175,12 +180,10 @@ func runScenario(ctx context.Context, sc ScenarioSpec) *et.ExtensionTestResult {
 	}
 
 	runCtx := ctx
-	if sc.Timeout != "" {
-		if d, err := time.ParseDuration(sc.Timeout); err == nil {
-			var cancel context.CancelFunc
-			runCtx, cancel = context.WithTimeout(ctx, d)
-			defer cancel()
-		}
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		runCtx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
 	}
 
 	cmd := exec.CommandContext(runCtx, sc.Command[0], sc.Command[1:]...)
@@ -198,8 +201,16 @@ func runScenario(ctx context.Context, sc ScenarioSpec) *et.ExtensionTestResult {
 	res := et.ResultPassed
 	errMsg := ""
 	if err := cmd.Run(); err != nil {
-		res = et.ResultFailed
-		errMsg = err.Error()
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 2 {
+			// Exit code 2 is this adapter's skip signal: the scenario
+			// determined it cannot run in the current environment.
+			res = et.ResultSkipped
+			errMsg = "subprocess exited with code 2 (skipped)"
+		} else {
+			res = et.ResultFailed
+			errMsg = err.Error()
+		}
 	}
 	return result(sc, start, time.Now(), res, buf.String(), errMsg)
 }
