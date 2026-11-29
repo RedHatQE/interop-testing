@@ -275,6 +275,12 @@ json.dump(bc,sys.stdout,indent=2)
     # A rollout that did not finish is a deployment failure, not a detail to
     # record: continuing would report a completed deployment whose own rollout
     # check failed.
+    typeset rolloutGen=''
+    if ! rolloutGen=$(oc get deployment httpd-example -n e2e-opp -o jsonpath='{.metadata.generation}') ||
+        [[ ! "${rolloutGen}" =~ ^[1-9][0-9]*$ ]]; then
+        case1FailureMsg="Deployment generation could not be read before rollout"
+        return 1
+    fi
     typeset -i rolloutRc=0
     oc rollout status deployment/httpd-example -n e2e-opp --timeout=10m 1>/dev/null || rolloutRc=$?
     if (( rolloutRc != 0 )); then
@@ -311,30 +317,11 @@ json.dump(bc,sys.stdout,indent=2)
     typeset -g deployedDigestNote=''
     typeset podSelector=''
     typeset appContainer=''
-    # The image reference, container name, selector and generation are read
-    # in ONE call.  The generation lets the digest snapshot below detect a
-    # rollout that started after this read: the reference and the running
-    # pods must describe the same revision, or the scan would certify a
-    # digest the deployment no longer runs.  The whole read+snapshot is
-    # retried a bounded number of times when the generation moves under it.
-    # The image reference, container name, selector and generation are read
-    # in ONE call.  The generation lets the digest snapshot detect a rollout
-    # that started after the read: the reference and the running pods must
-    # describe the same revision, or the scan would certify a digest the
-    # deployment no longer runs.  The whole read+snapshot is retried a
-    # bounded number of times when the generation moves under it.
     typeset deploymentFacts=''
     typeset digestList=''
     typeset -i digestCount=0
-    typeset -i snapshotGen=0
-    typeset -i snapshotAttempt=0
-    while (( snapshotAttempt < 3 )); do
-        snapshotAttempt=$(( snapshotAttempt + 1 ))
-        deployedImage=''
-        deployedImageDigest=''
-        podSelector=''
-        appContainer=''
-        deploymentFacts="$(oc get deployment httpd-example -n e2e-opp -o json | python3 -c "
+    typeset snapshotGen=''
+    deploymentFacts="$(oc get deployment httpd-example -n e2e-opp -o json | python3 -c "
 import json, sys
 
 try:
@@ -345,28 +332,28 @@ try:
     meta = doc.get('metadata') or {}
 except Exception:
     sys.exit(1)
-if not labels or not containers:
+if not labels or not containers or not containers[0].get('image') or not containers[0].get('name'):
     sys.exit(1)
-sys.stdout.write('%s\t%s\t%s\t%s' % ((containers[0].get('image') or ''),
-                                 (containers[0].get('name') or ''),
+sys.stdout.write('%s\t%s\t%s\t%s' % (containers[0]['image'],
+                                 containers[0]['name'],
                                  ','.join('%s=%s' % (k, labels[k]) for k in sorted(labels)),
                                  meta.get('generation') or 0))
 ")" || deploymentFacts=''
-        if [[ -z "${deploymentFacts}" ]]; then
-            deployedDigestNote="the deployment facts could not be read"
-            break
-        fi
-        IFS=$'\t' read -r deployedImage appContainer podSelector snapshotGen <<< "${deploymentFacts}"
-        if [[ -z "${podSelector}" ]]; then
-            deployedDigestNote="the pod selector could not be read"
-            break
-        fi
-        # Terminating pods are left out of the digest snapshot: Kubernetes
-        # removes them from the Deployment replica counts before they exit, so
-        # a pod that still reports Running with the previous build's digest
-        # would otherwise make the snapshot ambiguous and fail the digest read
-        # of a rollout that did complete.
-        digestList="$(oc get pods -n e2e-opp -l "${podSelector}" -o json | python3 -c "
+    if [[ -z "${deploymentFacts}" ]]; then
+        case1FailureMsg="Deployment facts could not be read after rollout"
+        return 1
+    fi
+    IFS=$'\t' read -r deployedImage appContainer podSelector snapshotGen <<< "${deploymentFacts}"
+    if [[ "${snapshotGen}" != "${rolloutGen}" ]]; then
+        case1FailureMsg="Deployment generation changed between the rollout check and image inspection"
+        return 1
+    fi
+    # Terminating pods are left out of the digest snapshot: Kubernetes
+    # removes them from the Deployment replica counts before they exit, so
+    # a pod that still reports Running with the previous build's digest
+    # would otherwise make the snapshot ambiguous and fail the digest read
+    # of a rollout that did complete.
+    digestList="$(oc get pods -n e2e-opp -l "${podSelector}" -o json | python3 -c "
 import json, re, sys
 
 application = sys.argv[1] if len(sys.argv) > 1 else ''
@@ -389,34 +376,21 @@ for pod in items:
             digests.add(match.group(0))
 sys.stdout.write('\n'.join(sorted(digests)))
 " "${appContainer}")" || digestList=''
-        # The reference and generation are re-read after the snapshot: if
-        # either moved, the pods that were just read belong to a different
-        # revision than the reference, so the snapshot is taken again.
-        local currentImage
-        typeset -i currentGen=-1
-        if ! currentImage=$(oc get deployment httpd-example -n e2e-opp -o jsonpath='{.spec.template.spec.containers[0].image}'); then
-            case1FailureMsg="Deployment image could not be re-read during pod inspection"
-            return 1
-        fi
-        currentGen=$(oc get deployment httpd-example -n e2e-opp -o jsonpath='{.metadata.generation}') || currentGen=-1
-        if [[ "${currentImage}" != "${deployedImage}" ]] || (( currentGen != snapshotGen )); then
-            if (( snapshotAttempt < 3 )); then
-                sleep 5
-                continue
-            fi
-            case1FailureMsg="Deployment image or generation changed during pod inspection and did not settle"
-            return 1
-        fi
-        digestCount=$(printf '%s\n' "${digestList}" | sed '/^$/d' | wc -l)
-        if (( digestCount == 1 )); then
-            deployedImageDigest="${digestList}"
-        elif (( digestCount > 1 )); then
-            deployedDigestNote="the running pods report ${digestCount} different image digests (${digestList//$'\n'/ })"
-        else
-            deployedDigestNote="no running pod reports an image digest"
-        fi
-        break
-    done
+    # Recheck the generation and container in one read after inspecting pods.
+    typeset currentFacts=''
+    if ! currentFacts=$(oc get deployment httpd-example -n e2e-opp -o jsonpath='{.metadata.generation}{"\t"}{.spec.template.spec.containers[0].image}{"\t"}{.spec.template.spec.containers[0].name}') ||
+        [[ "${currentFacts}" != "${rolloutGen}"$'\t'"${deployedImage}"$'\t'"${appContainer}" ]]; then
+        case1FailureMsg="Deployment generation or image container changed or could not be re-read during pod inspection"
+        return 1
+    fi
+    digestCount=$(printf '%s\n' "${digestList}" | sed '/^$/d' | wc -l)
+    if (( digestCount == 1 )); then
+        deployedImageDigest="${digestList}"
+    elif (( digestCount > 1 )); then
+        deployedDigestNote="the running pods report ${digestCount} different image digests (${digestList//$'\n'/ })"
+    else
+        deployedDigestNote="no running pod reports an image digest"
+    fi
 
     # Collect final status
     oc get build,po,deployment -n e2e-opp || true

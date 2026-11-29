@@ -16,7 +16,6 @@ import (
 	"os"
 	"os/exec"
 	"path"
-	"strings"
 	"time"
 
 	"github.com/openshift-eng/openshift-tests-extension/pkg/dbtime"
@@ -194,10 +193,6 @@ func runScenario(ctx context.Context, sc ScenarioSpec, timeout time.Duration) *e
 	for k, v := range sc.Env {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}
-	// Cancellation must reach subprocess descendants (e.g. a bash -c
-	// pipeline), not only the direct child; the platform-specific setup
-	// also bounds output draining for descendants holding the pipe.
-	setupProcessGroup(cmd)
 
 	var buf bytes.Buffer
 	cmd.Stdout = &buf
@@ -205,8 +200,7 @@ func runScenario(ctx context.Context, sc ScenarioSpec, timeout time.Duration) *e
 
 	res := et.ResultPassed
 	errMsg := ""
-	runErr := cmd.Run()
-	killOrphanedGroup(cmd, runErr)
+	runErr := runCommand(runCtx, cmd)
 	if runErr != nil {
 		var exitErr *exec.ExitError
 		if errors.As(runErr, &exitErr) && exitErr.ExitCode() == 2 {
@@ -240,15 +234,4 @@ func result(sc ScenarioSpec, start, end time.Time, res et.Result, output, errMsg
 		r.Error = errMsg
 	}
 	return r
-}
-
-// waitDelayExpired reports whether Run ended with the os/exec WaitDelay
-// expiry error, which is how a successfully-exited child that left
-// descendants holding the output pipe surfaces. The os.ErrWaitDelay
-// symbol is only available from Go 1.24 while this module targets the
-// 1.23 language level (matching the CI image toolchain), so match the
-// error message, which has been stable since the behavior was introduced.
-func waitDelayExpired(err error) bool {
-	return err != nil && strings.Contains(err.Error(),
-		"exec: WaitDelay expired before I/O complete")
 }

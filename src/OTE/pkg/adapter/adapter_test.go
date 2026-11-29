@@ -209,3 +209,33 @@ func TestSpecRunOrphanedDescendant(t *testing.T) {
 		t.Errorf("background sleep still alive after Run; the orphaned group was not cleaned up")
 	}
 }
+
+// The leader exits before the deadline in both cases; only the descendant
+// keeping the output pipe open can delay Wait.
+func TestSpecRunDeadlineAfterLeaderExits(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("process group probe relies on bash and pgrep")
+	}
+	t.Run("descendant times out", func(t *testing.T) {
+		sc := ScenarioSpec{Command: []string{"bash", "-c",
+			"exec -a " + descendantProbe + " sleep 259 & echo started"}}
+		start := time.Now()
+		res := runScenario(context.Background(), sc, time.Second)
+		if res.Result != et.ResultFailed || !strings.Contains(res.Output, "started") {
+			t.Errorf("result = %q, output = %q; want failure after the leader exits", res.Result, res.Output)
+		}
+		if wall := time.Since(start); wall >= 5*time.Second {
+			t.Errorf("run took %v; expected the deadline to interrupt output draining before WaitDelay", wall)
+		}
+		if !descendantGone(t) {
+			t.Error("background sleep survived the deadline")
+		}
+	})
+	t.Run("descendant finishes", func(t *testing.T) {
+		sc := ScenarioSpec{Command: []string{"bash", "-c", "(sleep 0.1; echo finished) &"}}
+		res := runScenario(context.Background(), sc, 4*time.Second)
+		if res.Result != et.ResultPassed || !strings.Contains(res.Output, "finished") {
+			t.Errorf("result = %q, output = %q; want success with descendant output", res.Result, res.Output)
+		}
+	})
+}
