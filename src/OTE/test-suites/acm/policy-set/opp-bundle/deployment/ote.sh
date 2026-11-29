@@ -3,6 +3,7 @@ set -euxo pipefail; shopt -s inherit_errexit
 
 # Restrictive default permissions: anything this step writes is owner-only.
 umask 077
+junitPublisher="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../../../common/publish-junit.sh"
 
 # Optional tuning inputs are defaulted here so the indirect reads below and
 # the compliance wait never hit an unbound-variable exit under set -u when a
@@ -31,12 +32,11 @@ typeset -i compliancePassBudget=$(( 40 * 60 ))
 # visible as a skip instead of silently disappearing from the report.
 ARTIFACT_DIR="${ARTIFACT_DIR:=/tmp/artifacts}"
 mkdir -p "${ARTIFACT_DIR}"
-# Raw suite name and file name carry the step identity; ExitTrap
+# Raw suite name and file name carry the step identity; local JUnit
 # post-processing renames the suite and merges this file into
 # junit--interop-acm-policy-set-opp-bundle-deployment.xml.
 typeset junitFile="${ARTIFACT_DIR}/junit_interop-acm-policy-set-opp-bundle-deployment.xml"
-# Report name the post-processing helper merges into and writes to the
-# SHARED_DIR root; the EXIT-trap fallback copy looks for it there.
+# Canonical filename for both processed reports and the raw fallback.
 typeset mergedJunitFile='junit--interop-acm-policy-set-opp-bundle-deployment.xml'
 
 # Suite naming for the JUnit post-processing library: compose its suite-name
@@ -125,62 +125,10 @@ EOF
     true
 }
 
-# Put this step's report where CI-operator collects it.  CI-operator supports
-# a flat SHARED_DIR only: its state collector reads the files directly under
-# it and skips directories, so a raw copy into ${SHARED_DIR}/junit/ is never
-# picked up.  On success the post-processing helper has already written the
-# merged report to the SHARED_DIR root and this returns without copying; when
-# the helper was unavailable or failed, the raw report goes to that root
-# instead, so a failing run still carries its evidence.
-# shellcheck disable=SC2317
-_propagate_junit () {
-    [[ -n "${SHARED_DIR:-}" ]] || return 0
-    if [[ -s "${SHARED_DIR}/${mergedJunitFile}" ]]; then
-        return 0
-    fi
-    cp "${junitFile}" "${SHARED_DIR}/" || true
-}
-
-# Load ExitTrap library for JUnit XML post-processing at script level
-# (must be loaded before trap can fire to avoid secondary errors).
-eval "$(
-    typeset -a _fURL=()
-    type -t wget 1>/dev/null && _fURL=(wget -nv -O-) || _fURL=(curl -fsSL)
-    "${_fURL[@]}" \
-        https://raw.githubusercontent.com/RedHatQE/OpenShift-LP-QE--Tools/refs/heads/main/libs/bash/ci-operator/interop/common/ExitTrap--PostProcessPrep.sh
-)"
-
-# Post-process the JUnit XML for Component Readiness routing.  This runs from
-# the EXIT trap, which clears errexit first, so the helper is called
-# unguarded: `helper ... || warn` would disable errexit inside the helper and
-# let a failed merge continue into its archive and shared-copy steps.  The
-# status is inspected instead, and an unloaded helper (download failure) or a
-# post-processing failure is warned about without overwriting the script's
-# exit status.  The merged file name is passed explicitly: the library default
-# (jUnit.xml) is not picked up by the prow JUnit viewer (lowercase junit
-# prefix required) and collides with other steps in shared storage.
-PostProcessJunit () {
-    typeset -i postProcessRc=0
-    if type -t ExitTrap--PostProcessPrep 1>/dev/null; then
-        ExitTrap--PostProcessPrep "${mergedJunitFile}"
-        postProcessRc=$?
-        if (( postProcessRc != 0 )); then
-            echo "WARNING: junit post-processing failed (rc=${postProcessRc})" >&2
-        fi
-    else
-        echo "WARNING: ExitTrap--PostProcessPrep not available, skipping junit remapping" >&2
-    fi
-    true
-}
-
-# Order matters: the raw report is generated first, the helper merges it and
-# writes the merged report to the SHARED_DIR root, and the fallback copy runs
-# last so it can tell whether that merged report is there.
 trap '{(
     set +e
     GenerateJunit
-    PostProcessJunit
-    _propagate_junit
+    bash "${junitPublisher}" "${junitFile}" "${mergedJunitFile}" || echo "WARNING: JUnit post-processing failed" >&2
     true
 )}' EXIT
 
@@ -245,7 +193,7 @@ typeset -i policyGateStart=0
 policyGateStart=$(date +%s)
 typeset policyCountJson=''
 typeset -i policyCountRc=0
-until policyCountJson="$(oc get policies -n policies -o jsonpath-as-json='{.items[*].metadata.name}' | jq 'length')" || policyCountRc=$?; (( policyCountRc != 0 )) && { printf '%s\n' "Error: failed to query policies (rc=${policyCountRc})" >&2; RecordResult "failed-policies-query" "failed" "oc get policies query failed with exit code ${policyCountRc}" "$(( $(date +%s) - policyGateStart ))"; exit 1; }; (( policyCountJson >= expectedMinPolicies )); do
+until policyCountJson="$(oc get policies -n policies -o jsonpath-as-json='{.items[*].metadata.name}' | jq 'length')" || policyCountRc=$?; (( policyCountRc != 0 )) && { printf '%s\n' "Error: failed to query policies (rc=${policyCountRc})" >&2; RecordResult "openshift-plus-policy-set-deployed" "failed" "oc get policies query failed with exit code ${policyCountRc}" "$(( $(date +%s) - policyGateStart ))"; exit 1; }; (( policyCountJson >= expectedMinPolicies )); do
   ((SECONDS > pollDeadline)) && {
     printf '%s\n' "Error: fewer than ${expectedMinPolicies} policies after 10 minutes" >&2
     RecordResult "openshift-plus-policy-set-deployed" "failed" "Fewer than ${expectedMinPolicies} policies in namespace policies after 10 minutes" "$(( $(date +%s) - policyGateStart ))"
@@ -313,7 +261,7 @@ fi
 
 # Wait for Quay registry to be ready (checks operator-deployed Quay)
 typeset -a quayNamespacesArr=(quay openshift-quay quay-enterprise local-quay)
-typeset quayFound=false
+typeset quayFound=false quayDiscoveryFailed=false
 typeset -i quayStart=0
 quayStart=$(date +%s)
 typeset ns=''
@@ -326,15 +274,17 @@ for ns in "${quayNamespacesArr[@]}"; do
   quayJson="$(oc get quayregistry -n "${ns}" -o json 2>&1)" || quayQueryRc=$?
   if (( quayQueryRc != 0 )); then
     quayQueryErr="${quayJson}"
-    if [[ "${quayQueryErr}" == *"doesn't have a resource type"* || "${quayQueryErr}" == *"No resources found"* ]]; then
+    if [[ "${quayQueryErr}" == *"doesn't have a resource type"* ]]; then
       : "No QuayRegistry API or objects in namespace ${ns}"
     else
+      quayDiscoveryFailed=true
       printf '%s\n' "Warning: could not query QuayRegistry in namespace ${ns} (rc=${quayQueryRc}): ${quayQueryErr}" >&2
     fi
     continue
   fi
   typeset -i quayItemCount=0
-  if ! quayItemCount="$(printf '%s' "${quayJson}" | jq '.items | length')"; then
+  if ! quayItemCount="$(printf '%s' "${quayJson}" | jq -e '.items | arrays | length')"; then
+    quayDiscoveryFailed=true
     printf '%s\n' "Warning: could not count QuayRegistry objects in namespace ${ns}; skipping it" >&2
     continue
   fi
@@ -354,6 +304,10 @@ for ns in "${quayNamespacesArr[@]}"; do
   fi
 done
 if [[ "${quayFound}" == "false" ]]; then
+  if "${quayDiscoveryFailed}"; then
+    RecordResult "quay-registry-available" "failed" "QuayRegistry discovery failed" "$(( $(date +%s) - quayStart ))"
+    exit 1
+  fi
   printf '%s\n' "Warning: no QuayRegistry found in namespaces: ${quayNamespacesArr[*]}" >&2
   RecordResult "quay-registry-available" "skipped" "No QuayRegistry found in namespaces: ${quayNamespacesArr[*]}" "$(( $(date +%s) - quayStart ))"
 fi
@@ -456,13 +410,13 @@ typeset -i complianceStableCount=0
 PolicyNameSet () {
   typeset namesJson=''
   typeset -i namesRc=0
-  namesJson="$(oc get policies -n policies -o jsonpath-as-json='{.items[*].metadata.name}')" || namesRc=$?
+  namesJson="$(oc get policies -n policies -o json)" || namesRc=$?
   if (( namesRc != 0 )) || [[ -z "${namesJson}" ]]; then
     printf '[%s] ERROR: failed to read the policy name set (rc=%d)\n' \
       "$(date -u +%FT%TZ)" "${namesRc}" >&2
     return 1
   fi
-  printf '%s' "${namesJson}" | jq -r '.[]' | LC_ALL=C sort
+  printf '%s' "${namesJson}" | jq -r '.items[] | .metadata | if (.name and .uid) then [.name,.uid] | @tsv else error("missing policy identity") end' | LC_ALL=C sort
 }
 
 # Policy count, with the read failure surfaced: a failed query is not a
@@ -499,6 +453,12 @@ ReadStablePolicySet () {
       printf '[%s] ERROR: the policy name set is empty while proving set stability %s\n' \
         "$(date -u +%FT%TZ)" "${phase}" >&2
       return 1
+    fi
+    if [[ -n "${2:-}" && "${nextSet}" != "${2}" ]]; then
+      # This pass never waited for the observed instance set.
+      complianceStableSet="${nextSet}"
+      complianceStableCount=$(wc -l <<< "${nextSet}")
+      return 0
     fi
     if [[ "${nextSet}" == "${complianceStableSet}" ]]; then
       unchangedPolls=$(( unchangedPolls + 1 ))
@@ -732,7 +692,7 @@ while :; do
     continue
   fi
   typeset -i passStableRc=0
-  ReadStablePolicySet "after the compliance pass" || passStableRc=$?
+  ReadStablePolicySet "after the compliance pass" "${prevSet}" || passStableRc=$?
   if (( passStableRc != 0 )); then
     RecordResult "policies-compliant" "failed" "Could not observe a stable policy set after the compliance pass (rc=${passStableRc}): the set may still be growing, so compliance cannot be accepted${complianceSkipNote}" "$(( $(date +%s) - complianceStart ))"
     exit 1
@@ -759,7 +719,7 @@ while :; do
   # The gate is complete only when the set is stable, covers the names the
   # pass covered, and carries every policy the applied PolicySets list.
   typeset missingPolicies=''
-  missingPolicies="$(MissingExpectedPolicies "${expectedPolicies}" "${complianceStableSet}")" || missingPolicies=''
+  missingPolicies="$(MissingExpectedPolicies "${expectedPolicies}" "$(cut -f1 <<< "${complianceStableSet}")")" || missingPolicies=''
   if [[ -n "${missingPolicies}" ]]; then
     : "Policy set stable at ${complianceStableCount} policies but incomplete: $(printf '%s\n' "${missingPolicies}" | wc -l) expected polic(ies) absent ($(printf '%s' "${missingPolicies}" | tr '\n' ' ')); re-running the compliance wait"
     missingExpectedNote="; the set stayed stable at ${complianceStableCount} policies without $(printf '%s\n' "${missingPolicies}" | wc -l) expected polic(ies): $(printf '%s' "${missingPolicies}" | tr '\n' ' ')"

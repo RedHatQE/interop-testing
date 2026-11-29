@@ -4,9 +4,12 @@ set -euxo pipefail; shopt -s inherit_errexit
 # Restrictive default permissions: the credential files this step writes
 # under /tmp are owner-only, whatever the image's default umask was.
 umask 077
+junitPublisher="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../../../common/publish-junit.sh"
 
 # --- Trace-to-file: always capture, dump on failure only ---
-_xtrace_log="/tmp/xtrace-$(basename "$0" .sh).log"
+runDir="$(mktemp -d)"
+trap 'rm -rf -- "${runDir}"' EXIT
+_xtrace_log="${runDir}/xtrace-$(basename "$0" .sh).log"
 exec {_xtrace_fd}>"${_xtrace_log}"
 BASH_XTRACEFD=${_xtrace_fd}
 
@@ -14,10 +17,6 @@ BASH_XTRACEFD=${_xtrace_fd}
 _opp_cleanup() {
   typeset -i _exit_code="${1:-0}"
   set +x
-  # Credential hygiene: these files must not survive the step, on the
-  # success and the failure path alike.
-  rm -f /tmp/quay-auth.json /tmp/quay-cookies.txt "${acsPassFile:-/tmp/acs-admin-password}" /tmp/acs-ingress-ca.crt /tmp/acs-central-ca.crt
-  rm -rf /tmp/quay-ca-candidates
   # Scrub credentials before copying
   sed -i -E \
     -e 's/(password|token|secret|key|credential)=[^ ]*/\1=REDACTED/gi' \
@@ -30,6 +29,7 @@ _opp_cleanup() {
     cp "${_xtrace_log}" "${ARTIFACT_DIR}/" || true
     echo ">>> TRACE: xtrace log saved to artifacts (exit code ${_exit_code})" >&2
   fi
+  rm -rf -- "${runDir}"
 }
 
 # One EXIT trap for the whole run.  The reporting functions are defined
@@ -39,10 +39,10 @@ _opp_cleanup() {
 _opp_trap_handler() {
   typeset exitCode=$?
   set +e
+  if type -t GenerateJunit >/dev/null && GenerateJunit; then
+    bash "${junitPublisher}" "${junitFile}" "${mergedJunitFile}" || echo "WARNING: JUnit post-processing failed" >&2
+  fi
   _opp_cleanup "${exitCode}"
-  type -t GenerateJunit >/dev/null && GenerateJunit
-  type -t _propagate_junit >/dev/null && _propagate_junit
-  type -t PostProcessJunit >/dev/null && PostProcessJunit
   true
 }
 trap '_opp_trap_handler' EXIT
@@ -51,10 +51,12 @@ trap '_opp_trap_handler' EXIT
 
 ARTIFACT_DIR="${ARTIFACT_DIR:=/tmp/artifacts}"
 mkdir -p "${ARTIFACT_DIR}"
-# Raw suite name and file name carry the step identity; ExitTrap
+# Raw suite name and file name carry the step identity; local JUnit
 # post-processing renames the suite with the template composed below and
 # merges this file into junit--interop-quay-smoke-acs-odf-registry.xml.
 typeset junitFile="${ARTIFACT_DIR}/junit_interop-quay-smoke-acs-odf-registry.xml"
+
+typeset mergedJunitFile=junit--interop-quay-smoke-acs-odf-registry.xml
 
 # Suite naming for the JUnit post-processing library: compose its suite-name
 # template from the component-suffixed prefix variable the consuming job sets.
@@ -74,7 +76,7 @@ imageTag="${BUILD_ID:-$(date +%s)}"
 # Ephemeral ACS admin password file: written once by RunAcsScan inside a
 # subshell with xtrace disabled, read by the ACS helpers through
 # process-substitution curl configs, removed in Main.
-typeset acsPassFile='/tmp/acs-admin-password'
+typeset acsPassFile="${runDir}/acs-admin-password"
 
 typeset -A testStatus=()
 typeset -A testDuration=()
@@ -136,7 +138,7 @@ EOF
         escapedMsg="$(printf '%s' "${testFailureMsg[${t}]}" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g; s/"/\&quot;/g')"
 
         if [[ "${testStatus[${t}]}" == "failed" ]]; then
-            echo "    <testcase name=\"${escapedName}\" classname=\"interop-quay-smoke-acs-odf-registry\" time=\"${testDuration[${t}]}\"><failure message=\"${escapedMsg}\"><![CDATA[${testFailureMsg[${t}]}]]></failure></testcase>" >> "${junitFile}"
+            echo "    <testcase name=\"${escapedName}\" classname=\"interop-quay-smoke-acs-odf-registry\" time=\"${testDuration[${t}]}\"><failure message=\"${escapedMsg}\">${escapedMsg}</failure></testcase>" >> "${junitFile}"
         elif [[ "${testStatus[${t}]}" == "skipped" ]]; then
             echo "    <testcase name=\"${escapedName}\" classname=\"interop-quay-smoke-acs-odf-registry\" time=\"${testDuration[${t}]}\"><skipped message=\"${escapedMsg}\"/></testcase>" >> "${junitFile}"
         else
@@ -149,40 +151,6 @@ EOF
 </testsuites>
 EOF
     cat "${junitFile}"
-    true
-}
-
-# shellcheck disable=SC2317
-_propagate_junit () {
-    [[ -n "${SHARED_DIR:-}" ]] || return 0
-    mkdir -p "${SHARED_DIR}/junit"
-    find "${ARTIFACT_DIR:-}" -name '*.xml' -exec cp {} "${SHARED_DIR}/junit/" \; || true
-}
-
-# Load ExitTrap library for JUnit XML post-processing at script level
-# (must be loaded before trap can fire to avoid secondary errors).
-eval "$(
-    typeset -a _fURL=()
-    type -t wget 1>/dev/null && _fURL=(wget -nv -O-) || _fURL=(curl -fsSL)
-    "${_fURL[@]}" \
-        https://raw.githubusercontent.com/RedHatQE/OpenShift-LP-QE--Tools/refs/heads/main/libs/bash/ci-operator/interop/common/ExitTrap--PostProcessPrep.sh
-)"
-
-# Post-process the JUnit XML for Component Readiness routing.  Guarded on
-# purpose: this runs from the EXIT trap, and an unloaded helper (download
-# failure) or a post-processing failure must not overwrite the script's
-# exit status (the unguarded call fails the trap with 127 and turns a
-# passing run into a failure).  The merged file name is passed explicitly:
-# the library default (jUnit.xml) is not picked up by the prow JUnit viewer
-# (lowercase junit prefix required) and collides with other steps in
-# shared storage.
-PostProcessJunit () {
-    if type -t ExitTrap--PostProcessPrep 1>/dev/null; then
-        ExitTrap--PostProcessPrep junit--interop-quay-smoke-acs-odf-registry.xml ||
-            echo "WARNING: junit post-processing failed" >&2
-    else
-        echo "WARNING: ExitTrap--PostProcessPrep not available, skipping junit remapping" >&2
-    fi
     true
 }
 
@@ -226,9 +194,13 @@ print(len(json.load(sys.stdin).get('items',[])))
         return 1
     fi
 
-    QUAY_NS="$(printf '%s' "${registryJson}" | python3 -c "import sys,json; print(json.load(sys.stdin)['items'][0]['metadata']['namespace'])")"
-    QUAY_REGISTRY="$(oc get quayregistry -n "${QUAY_NS}" -o jsonpath='{.items[0].metadata.name}')"
-    QUAY_HOST="$(oc get quayregistry -n "${QUAY_NS}" "${QUAY_REGISTRY}" -o jsonpath='{.status.registryEndpoint}')"
+    local registryFacts
+    registryFacts=$(python3 -c "
+import sys,json
+item=json.load(sys.stdin)['items'][0]
+print(item['metadata']['namespace'], item['metadata']['name'], item.get('status', {}).get('registryEndpoint', ''))
+" <<< "${registryJson}") || return 2
+    read -r QUAY_NS QUAY_REGISTRY QUAY_HOST <<< "${registryFacts}"
     QUAY_HOST="${QUAY_HOST#https://}"
     if [[ -z "${QUAY_HOST}" ]]; then
         echo "ERROR: QuayRegistry ${QUAY_REGISTRY} exists but its registryEndpoint is empty (route not ready)" >&2
@@ -282,35 +254,13 @@ function GetQuayAuth () {
         fi
     fi
 
-    if [[ "${authOk}" == false ]]; then
-        typeset initPassword=''
-        initPassword="$(python3 -c "import secrets,string; print(''.join(secrets.choice(string.ascii_letters+string.digits) for _ in range(20)))")"
-        typeset initResult=''
-        # The payload is built by json.dumps and piped in via stdin, so the
-        # generated password is safely escaped and never part of any argv.
-        initResult="$(printf '%s' "${initPassword}" | python3 -c "
-import json, sys
-print(json.dumps({'username': 'quayadmin', 'password': sys.stdin.read().strip(), 'email': 'quayadmin@example.com', 'access_token': True}))
-" | curl -fsSL "${quayTlsOpts[@]}" --connect-timeout 15 --max-time 60 -X POST "https://${QUAY_HOST}/api/v1/user/initialize" \
-                -H "Content-Type: application/json" \
-                -d @-)" || initResult=""
-
-        QUAY_TOKEN="$(printf '%s' "${initResult}" | python3 -c "import sys,json; print(json.load(sys.stdin).get('access_token',''))")" || QUAY_TOKEN=""
-        if [[ -n "${QUAY_TOKEN}" ]]; then
-            QUAY_USER="quayadmin"
-            QUAY_PASSWORD="${initPassword}"
-            authOk=true
-            echo "INFO: Quay admin user initialized via /api/v1/user/initialize" >&2
-        fi
-    fi
-
     export QUAY_USER QUAY_PASSWORD QUAY_TOKEN
     "${xtraceOn}" && set -x
 
     if [[ "${authOk}" == true ]]; then
         return 0
     fi
-    echo "ERROR: Could not obtain Quay credentials from any source" >&2
+    echo "ERROR: Provision a quayadmin or quaydevel secret with Quay credentials" >&2
     return 1
 }
 
@@ -325,7 +275,7 @@ print(json.dumps({'username': 'quayadmin', 'password': sys.stdin.read().strip(),
 # cookie is sent.
 typeset quayCaFile=''
 typeset -a quayTlsOpts=()
-typeset quayCaDir='/tmp/quay-ca-candidates'
+typeset quayCaDir="${runDir}/quay-ca-candidates"
 
 function ResolveQuayTlsTrust () {
     rm -rf "${quayCaDir}"
@@ -460,7 +410,7 @@ function CreateTestOrg () {
     # The signin session (cookie jar plus CSRF token) is what authenticates
     # the organization request below, so both outlive the block that creates
     # them and are removed at the single exit of this function.
-    typeset cookieFile='/tmp/quay-cookies.txt'
+    typeset cookieFile="${runDir}/quay-cookies.txt"
     typeset csrf=''
 
     if [[ -z "${QUAY_TOKEN}" && -n "${QUAY_PASSWORD}" ]]; then
@@ -479,7 +429,7 @@ function CreateTestOrg () {
             signinResult="$(python3 -c "
 import json, os
 print(json.dumps({'username': os.environ['QUAY_USER'], 'password': os.environ['QUAY_PASSWORD']}))
-" | curl -fsSL "${quayTlsOpts[@]}" --connect-timeout 15 --max-time 30 -X POST "https://${QUAY_HOST}/api/v1/signin" \
+" | curl -q -fsS "${quayTlsOpts[@]}" --connect-timeout 15 --max-time 30 -X POST "https://${QUAY_HOST}/api/v1/signin" \
                 -H "Content-Type: application/json" \
                 -H "X-CSRF-Token: ${csrf}" \
                 -b "${cookieFile}" -c "${cookieFile}" \
@@ -610,7 +560,7 @@ function RunPushPull () {
     start=$(date +%s)
 
     typeset pushTarget="${QUAY_HOST}/interop-smoke-test/ubi-smoke:${imageTag}"
-    typeset authFile="/tmp/quay-auth.json"
+    typeset authFile="${runDir}/quay-auth.json"
 
     # The credential check and the auth file are handled inside subshells
     # with xtrace disabled (Best Practices secret handling): the values
@@ -647,7 +597,7 @@ function RunPushPull () {
     # `skopeo inspect` stops at the manifest, so a registry that serves
     # manifests but cannot return a layer blob from object storage would
     # still pass.  Copy the image into a local dir transport instead.
-    typeset pullDir='/tmp/quay-pull-verify'
+    typeset pullDir="${runDir}/quay-pull-verify"
     rm -rf "${pullDir}"
     if ! SSL_CERT_FILE="${quayCaFile}" skopeo copy --src-tls-verify=true \
         --src-authfile="${authFile}" \
@@ -691,8 +641,7 @@ function RunOdfStorageCheck () {
         return 1
     fi
 
-    # Helper exit codes are branched on: 1 is the expected "no matching
-    # claim", anything else is a broken helper and must not read as absence.
+    # Successful selectors leave stdout empty when no resource matches.
     # The claim has to belong to the discovered QuayRegistry: another
     # registry's claim in the same namespace would otherwise be waited on and
     # reported as this registry's ODF integration.
@@ -715,16 +664,14 @@ for item in data.get('items', []):
     bound = ((item.get('status') or {}).get('phase') == 'Bound')
     if any(r.get('name') == registry for r in refs if registry):
         owned.append((0 if bound else 1, name))
-    elif registry and name.startswith(registry + '-'):
+    elif not refs and registry and name.startswith(registry + '-'):
         hinted.append((0 if bound else 1, name))
 pick = sorted(owned) or sorted(hinted)
 if pick:
     print(pick[0][1])
-    sys.exit(0)
-sys.exit(1)
-" 2>&1) || obcPickRc=$?
+") || obcPickRc=$?
 
-    if (( obcPickRc != 0 && obcPickRc != 1 )); then
+    if (( obcPickRc != 0 )); then
         elapsed=$(( $(date +%s) - start ))
         RecordResult "${testName}" "failed" "Could not select a Quay ObjectBucketClaim in namespace ${QUAY_NS} (helper exited ${obcPickRc}: ${quayObc})" "${elapsed}"
         return 1
@@ -763,11 +710,10 @@ for item in data.get('items', []):
     ref = item.get('spec', {}).get('claimRef', {})
     if ref.get('name') == obc_name and ref.get('namespace') == obc_ns:
         print(item['metadata']['name'])
-        sys.exit(0)
-sys.exit(1)
-" "${quayObc}" "${QUAY_NS}" 2>&1) || obPickRc=$?
+        break
+" "${quayObc}" "${QUAY_NS}") || obPickRc=$?
 
-    if (( obPickRc != 0 && obPickRc != 1 )); then
+    if (( obPickRc != 0 )); then
         elapsed=$(( $(date +%s) - start ))
         RecordResult "${testName}" "failed" "Could not resolve the ObjectBucket for Quay OBC ${quayObc} (helper exited ${obPickRc}: ${obName})" "${elapsed}"
         return 1
@@ -826,17 +772,28 @@ function RegisterQuayInAcs () {
       typeset existing=''
       existing=$(printf '%s' "${response}" | python3 -c "
 import sys, json, os
-host = os.environ['QUAY_HOST']
+from urllib.parse import urlsplit
+def authority(value):
+    parsed = urlsplit(value if '://' in value else 'https://' + value)
+    if parsed.scheme == 'https' and parsed.hostname and parsed.username is None:
+        return parsed.hostname.lower(), parsed.port or 443
+host = authority(os.environ['QUAY_HOST'])
 data = json.load(sys.stdin)
 for i in data.get('integrations', []):
-    if host in i.get('docker', {}).get('endpoint', ''):
-        print(i['id'])
+    docker = i.get('docker') or {}
+    if host and authority(docker.get('endpoint', '')) == host:
+        if docker.get('insecure'):
+            sys.exit('Existing Quay integration disables TLS verification')
+        print(json.dumps({'config': i, 'updatePassword': False}))
         sys.exit(0)
-sys.exit(1)
-") || existing=""
+") || { echo "ERROR: Could not inspect ACS integrations" >&2; exit 1; }
 
       if [[ -n "${existing}" ]]; then
-          : "INFO: Quay integration already registered in ACS"
+          # Verify that ACS itself trusts the registry, using its saved credential.
+          printf '%s' "${existing}" | curl -fsS "${acsTlsOpts[@]}" --connect-timeout 15 --max-time 60 \
+              --config <(printf 'user = "admin:%s"\n' "$(cat "${acsPassFile}")") \
+              -H 'Content-Type: application/json' -d @- -o /dev/null \
+              "https://${acsHost}/v1/imageintegrations/test/updated" || exit 1
           exit 0
       fi
 
@@ -863,12 +820,21 @@ payload = {
         'endpoint': os.environ['QUAY_HOST'],
         'username': os.environ['QUAY_REG_USER'],
         'password': os.environ['QUAY_REG_PASSWORD'],
-        'insecure': True
-    },
-    'skipTestIntegration': True
+        'insecure': False
+    }
 }
 print(json.dumps(payload))
 ")
+
+      # A client-side CA file does not configure Central's trust store.
+      # Ask Central to verify this exact config before persisting it.
+      if ! printf '%s' "${regPayload}" | curl -fsS "${acsTlsOpts[@]}" -o /dev/null \
+          --connect-timeout 15 --max-time 60 \
+          --config <(printf 'user = "admin:%s"\n' "$(cat "${acsPassFile}")") \
+          -H 'Content-Type: application/json' -d @- "https://${acsHost}/v1/imageintegrations/test"; then
+          echo "ERROR: ACS could not verify the Quay integration; check credentials and Central's trust of the Quay route CA" >&2
+          exit 1
+      fi
 
       typeset regCode=""
       regCode=$(printf '%s' "${regPayload}" | curl -s "${acsTlsOpts[@]}" -o /dev/null -w '%{http_code}' \
@@ -878,7 +844,7 @@ print(json.dumps(payload))
           -H "Content-Type: application/json" \
           -d @-) || regCode="000"
       if [[ "${regCode}" != 2* ]]; then
-          echo "ERROR: Failed to register Quay in ACS (HTTP ${regCode})" >&2
+          echo "ERROR: Failed to register Quay in ACS; verify ACS trusts the Quay route CA (HTTP ${regCode})" >&2
           exit 1
       fi
 
@@ -901,7 +867,7 @@ print(json.dumps(payload))
 
       typeset scanCode=""
       scanCode=$(curl -s "${acsTlsOpts[@]}" -o /dev/null -w '%{http_code}' \
-          --connect-timeout 15 --max-time 60 \
+          --connect-timeout 15 --max-time "${3:-60}" \
           -X POST "https://${acsHost}/v1/images/scan" \
           --config <(printf 'user = "admin:%s"\n' "$(cat "${acsPassFile}")") \
           -H "Content-Type: application/json" \
@@ -970,14 +936,14 @@ function RunAcsScan () {
     centralCa="$(oc get secret central-tls -n stackrox -o jsonpath='{.data.ca\.pem}' | base64 -d)" || centralCa=''
     typeset -a acsCaCandidates=()
     if [[ -n "${centralCa}" ]]; then
-        printf '%s\n' "${centralCa}" > /tmp/acs-central-ca.crt
-        acsCaCandidates+=( /tmp/acs-central-ca.crt )
+        printf '%s\n' "${centralCa}" > "${runDir}/acs-central-ca.crt"
+        acsCaCandidates+=( "${runDir}/acs-central-ca.crt" )
     fi
     typeset ingressCaBundle=''
     ingressCaBundle="$(oc get configmap default-ingress-cert -n openshift-config-managed -o jsonpath='{.data.ca-bundle\.crt}')" || ingressCaBundle=''
     if [[ -n "${ingressCaBundle}" ]]; then
-        printf '%s\n' "${ingressCaBundle}" > /tmp/acs-ingress-ca.crt
-        acsCaCandidates+=( /tmp/acs-ingress-ca.crt )
+        printf '%s\n' "${ingressCaBundle}" > "${runDir}/acs-ingress-ca.crt"
+        acsCaCandidates+=( "${runDir}/acs-ingress-ca.crt" )
     fi
     typeset saCaBundle='/var/run/secrets/kubernetes.io/serviceaccount/ca.crt'
     if [[ -f "${saCaBundle}" ]]; then
@@ -998,7 +964,7 @@ function RunAcsScan () {
     if [[ -z "${acsCaFile}" ]]; then
         elapsed=$(( $(date +%s) - start ))
         RecordResult "${testName}" "failed" "Could not verify the ACS Central route certificate for ${acsHost} with Central's serving CA (secret stackrox/central-tls), the ingress router CA or the service CA bundle; refusing to send the admin credential over unverified TLS" "${elapsed}"
-        rm -f "${acsPassFile}" /tmp/acs-ingress-ca.crt /tmp/acs-central-ca.crt
+        rm -f "${acsPassFile}" "${runDir}/acs-ingress-ca.crt" "${runDir}/acs-central-ca.crt"
         return 1
     fi
     typeset -a acsTlsOpts=( --cacert "${acsCaFile}" )
@@ -1014,17 +980,16 @@ function RunAcsScan () {
         return 1
     fi
 
-    typeset -i attempts=0 maxAttempts=40 retryInterval=15
-    typeset -i waitMinutes=$(( maxAttempts * retryInterval / 60 ))
+    typeset -i attempts=0 retryInterval=15 pollStart=SECONDS deadline=$((SECONDS + 600)) remaining=0
     typeset -i answeredAttempts=0
     typeset lastQueryError=''
 
-    while (( attempts < maxAttempts )); do
-        typeset scanResult='' scanErrFile='/tmp/acs-query.err'
+    while (( (remaining = deadline - SECONDS) > 0 )); do
+        typeset scanResult='' scanErrFile="${runDir}/acs-query.err"
         typeset -i scanRc=0
         scanResult="$(
             set +x
-            curl -fsSL "${acsTlsOpts[@]}" --connect-timeout 15 --max-time 30 \
+            curl -fsSL "${acsTlsOpts[@]}" --connect-timeout 15 --max-time "$((remaining < 30 ? remaining : 30))" \
                 --config <(printf 'user = "admin:%s"\n' "$(cat "${acsPassFile}")") \
                 "https://${acsHost}/v1/images?query=Image:${pushTarget}" 2>"${scanErrFile}"
         )" || scanRc=$?
@@ -1065,23 +1030,27 @@ sys.exit(0 if data.get('images') else 1)
                 fi
             fi
             if (( attempts % 8 == 0 )); then
-                echo "WARNING: ACS image query failed on attempt ${attempts} of ${maxAttempts}: ${lastQueryError}" >&2
+                echo "WARNING: ACS image query failed on attempt ${attempts}: ${lastQueryError}" >&2
             fi
         fi
 
         if (( attempts % 4 == 3 )); then
-            RequestAcsScan "${acsHost}" "${pushTarget}" || true
+            remaining=$((deadline - SECONDS))
+            (( remaining > 0 )) || break
+            RequestAcsScan "${acsHost}" "${pushTarget}" "$((remaining < 60 ? remaining : 60))" || true
         fi
 
         attempts=$((attempts + 1))
-        sleep "${retryInterval}"
+        remaining=$((deadline - SECONDS))
+        (( remaining > 0 )) || break
+        sleep "$((remaining < retryInterval ? remaining : retryInterval))"
     done
 
     elapsed=$(( $(date +%s) - start ))
     if (( answeredAttempts == 0 )); then
-        RecordResult "${testName}" "failed" "ACS never answered the image query within ${waitMinutes} minutes (last error: ${lastQueryError:-unknown}); this is a query failure, not a missing image" "${elapsed}"
+        RecordResult "${testName}" "failed" "ACS never answered the image query after $((SECONDS - pollStart))s (last error: ${lastQueryError:-unknown}); this is a query failure, not a missing image" "${elapsed}"
     else
-        RecordResult "${testName}" "failed" "ACS did not detect pushed image within ${waitMinutes} minutes (${answeredAttempts} answered queries)" "${elapsed}"
+        RecordResult "${testName}" "failed" "ACS did not detect pushed image after $((SECONDS - pollStart))s (${answeredAttempts} answered queries)" "${elapsed}"
     fi
     return 1
 }

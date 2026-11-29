@@ -95,7 +95,7 @@
       "command": [
         "bash",
         "-c",
-        "echo 'would test RWX'"
+        "echo 'would test RWX'; exit 2"
       ]
     },
     {
@@ -144,7 +144,7 @@
       "command": [
         "bash",
         "-c",
-        "echo 'would reach RGW S3 endpoint'"
+        "echo 'would reach RGW S3 endpoint'; exit 2"
       ]
     }
   ]

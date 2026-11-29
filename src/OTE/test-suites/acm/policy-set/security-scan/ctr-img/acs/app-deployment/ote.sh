@@ -4,22 +4,7 @@ set -euxo pipefail; shopt -s inherit_errexit
 # Restrictive default permissions: the credential file this step writes is
 # owner-only.
 umask 077
-
-# Put this step's report where CI-operator collects it.  CI-operator supports
-# a flat SHARED_DIR only: its state collector reads the files directly under
-# it and skips directories, so a raw copy into ${SHARED_DIR}/junit/ is never
-# picked up.  On success the post-processing helper has already written the
-# merged report to the SHARED_DIR root and this returns without copying; when
-# the helper was unavailable or failed, the raw report goes to that root
-# instead, so a failing run still carries its evidence.
-# shellcheck disable=SC2317
-_propagate_junit () {
-    [[ -n "${SHARED_DIR:-}" ]] || return 0
-    if [[ -s "${SHARED_DIR}/${mergedJunitFile}" ]]; then
-        return 0
-    fi
-    cp "${junitFile}" "${SHARED_DIR}/" || true
-}
+junitPublisher="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../../../../../common/publish-junit.sh"
 
 # Suite naming for the JUnit post-processing library: compose its suite-name
 # template from the component-suffixed prefix variable the consuming job sets.
@@ -62,18 +47,19 @@ fi
 ################################################################################
 
 # cd to writable directory
-cd /tmp/ || { echo "ERROR: Cannot cd to /tmp" >&2; exit 1; }
+runDir="$(mktemp -d)"
+trap 'rm -rf -- "${runDir}"' EXIT
+cd "${runDir}"
 
 # --- JUnit carrier ---------------------------------------------------
 # Artifact directory the raw report is written to; CI-operator sets it.
 ARTIFACT_DIR="${ARTIFACT_DIR:=/tmp/artifacts}"
 mkdir -p "${ARTIFACT_DIR}"
-# Raw suite name and file name carry the step identity; ExitTrap
+# Raw suite name and file name carry the step identity; local JUnit
 # post-processing renames the suite and merges this file into
 # junit--interop-acm-security-scan-ctr-img-acs-app-deployment.xml.
 typeset junitFile="${ARTIFACT_DIR}/junit_interop-acm-security-scan-ctr-img-acs-app-deployment.xml"
-# Report name the post-processing helper merges into and writes to the
-# SHARED_DIR root; the EXIT-trap fallback copy looks for it there.
+# Canonical filename for both processed reports and the raw fallback.
 typeset mergedJunitFile='junit--interop-acm-security-scan-ctr-img-acs-app-deployment.xml'
 
 # Define all test cases with initial "skipped" status
@@ -184,10 +170,6 @@ function RunTestCase1 () {
     : "====== Test Case 1: Deploy OPP Application ======"
     # Raised to the caller so the deploy row names the failure it recorded.
     typeset -g case1FailureMsg=''
-
-    # Download jq
-    curl -fsSL https://github.com/stedolan/jq/releases/download/jq-1.6/jq-linux64 -o /tmp/jq || return 1
-    chmod +x /tmp/jq || return 1
 
     # Clone and deploy
     git clone --depth 1 https://github.com/stolostron/policy-collection.git || return 1
@@ -381,6 +363,11 @@ for pod in items:
             digests.add(match.group(0))
 sys.stdout.write('\n'.join(sorted(digests)))
 " "${appContainer}")" || digestList=''
+        local currentImage
+        if ! currentImage=$(oc get deployment httpd-example -n e2e-opp -o jsonpath='{.spec.template.spec.containers[0].image}') || [[ "${currentImage}" != "${deployedImage}" ]]; then
+            case1FailureMsg="Deployment image changed or could not be verified during pod inspection"
+            return 1
+        fi
         digestCount=$(printf '%s\n' "${digestList}" | sed '/^$/d' | wc -l)
         if (( digestCount == 1 )); then
             deployedImageDigest="${digestList}"
@@ -449,11 +436,11 @@ AcsListMatchingImages () {
                 --config <(printf 'user = "admin:%s"\n' "$(cat "${passFile}")") \
                 "https://${host}/v1/images?pagination.limit=${pageLimit}&pagination.offset=${offset}"
         )" || { fetchRc=$?; break; }
-        pageRecords=$(printf '%s' "${pageJson}" | /tmp/jq '.images | length') || { fetchRc=1; break; }
-        pageMatches=$(printf '%s' "${pageJson}" | /tmp/jq --arg repo "${repo}" \
+        pageRecords=$(printf '%s' "${pageJson}" | jq '.images | length') || { fetchRc=1; break; }
+        pageMatches=$(printf '%s' "${pageJson}" | jq --arg repo "${repo}" \
             --argjson depth "${depth}" --arg digest "${digest}" "${filter}") || { fetchRc=1; break; }
-        matches=$(/tmp/jq -c --argjson matched "${pageMatches}" '. + $matched' <<< "${matches}") || { fetchRc=1; break; }
-        matchTotal=$(/tmp/jq 'length' <<< "${matches}") || { fetchRc=1; break; }
+        matches=$(jq -c --argjson matched "${pageMatches}" '. + $matched' <<< "${matches}") || { fetchRc=1; break; }
+        matchTotal=$(jq 'length' <<< "${matches}") || { fetchRc=1; break; }
         if (( matchTotal >= 2 )); then
             break
         fi
@@ -482,8 +469,8 @@ function RunTestCase2 () {
     # checked here so a missing secret fails in seconds instead of burning
     # the ACS retry budget on an empty host or password.
     typeset acsHost=""
-    typeset acsPassFile="/tmp/acs-admin-password"
-    if ! acsHost=$(oc get secret -n stackrox sensor-tls -o json | /tmp/jq -r '.data."acs-host"' | base64 -d); then
+    typeset acsPassFile="${runDir}/acs-admin-password"
+    if ! acsHost=$(oc get secret -n stackrox sensor-tls -o json | jq -r '.data."acs-host"' | base64 -d); then
         echo "ERROR: Could not read the ACS host from secret stackrox/sensor-tls" >&2
         return 1
     fi
@@ -492,7 +479,7 @@ function RunTestCase2 () {
         return 1
     fi
     ( set +x
-      oc get secret -n stackrox central-htpasswd -o json | /tmp/jq -r '.data.password' | base64 -d >"${acsPassFile}"
+      oc get secret -n stackrox central-htpasswd -o json | jq -r '.data.password' | base64 -d >"${acsPassFile}"
     ) || true
     if [[ ! -s "${acsPassFile}" ]]; then
         echo "ERROR: Could not read the ACS admin password from secret stackrox/central-htpasswd" >&2
@@ -611,14 +598,14 @@ def lastn($d): split("/") | .[-$d:] | join("/");
     centralCa="$(oc get secret central-tls -n stackrox -o jsonpath='{.data.ca\.pem}' | base64 -d)" || centralCa=''
     typeset -a acsCaCandidates=()
     if [[ -n "${centralCa}" ]]; then
-        printf '%s\n' "${centralCa}" > /tmp/acs-central-ca.crt
-        acsCaCandidates+=( /tmp/acs-central-ca.crt )
+        printf '%s\n' "${centralCa}" > "${runDir}/acs-central-ca.crt"
+        acsCaCandidates+=( "${runDir}/acs-central-ca.crt" )
     fi
     typeset ingressCaBundle=''
     ingressCaBundle="$(oc get configmap default-ingress-cert -n openshift-config-managed -o jsonpath='{.data.ca-bundle\.crt}')" || ingressCaBundle=''
     if [[ -n "${ingressCaBundle}" ]]; then
-        printf '%s\n' "${ingressCaBundle}" > /tmp/acs-ingress-ca.crt
-        acsCaCandidates+=( /tmp/acs-ingress-ca.crt )
+        printf '%s\n' "${ingressCaBundle}" > "${runDir}/acs-ingress-ca.crt"
+        acsCaCandidates+=( "${runDir}/acs-ingress-ca.crt" )
     fi
     typeset saCaBundle='/var/run/secrets/kubernetes.io/serviceaccount/ca.crt'
     if [[ -f "${saCaBundle}" ]]; then
@@ -639,7 +626,7 @@ def lastn($d): split("/") | .[-$d:] | join("/");
     if [[ -z "${acsCaFile}" ]]; then
         acsFailureMsg="Could not verify the ACS Central route certificate for ${acsHost} with Central's serving CA (secret stackrox/central-tls), the ingress router CA or the service CA bundle; refusing to send the admin credential over unverified TLS"
         printf '%s\n' "ERROR: ${acsFailureMsg}" >&2
-        rm -f "${acsPassFile}" /tmp/acs-ingress-ca.crt /tmp/acs-central-ca.crt
+        rm -f "${acsPassFile}" "${runDir}/acs-ingress-ca.crt" "${runDir}/acs-central-ca.crt"
         RecordTestResult "test-acs-integration" "failed" "${acsFailureMsg}" "0"
         return 1
     fi
@@ -650,26 +637,31 @@ def lastn($d): split("/") | .[-$d:] | join("/");
     typeset isImageFound=false
     typeset httpdImageJson="" cves="" image="" recordValid=""
     typeset -i matchCount=0
-    typeset -i multiMatchCount=0
 
-    : "Waiting for httpd-example image to appear in ACS (max $((retries * retryInterval))s)..."
+    : "Waiting for httpd-example image to appear in ACS (sleep budget $(((retries - 1) * retryInterval))s; up to 100 pages per attempt, 60s per request)..."
     typeset -i attempt=0
     for ((attempt = 1; attempt <= retries; ++attempt)); do
         : "Attempt ${attempt}/${retries}: Querying ACS for httpd-example image..."
         # The listing is paged inside the helper: one request answers at most
         # 1000 records, so a single unpaginated query misses the image in a
         # large registry.  A failed listing is retried like an empty answer.
-        httpdImageJson='[]'
+        local listRc=0
         httpdImageJson="$(AcsListMatchingImages "${acsHost}" "${acsPassFile}" "${jqFilter}" \
             "${deployedRepo}" "${deployedRepoDepth}" "${deployedDigest}" "${acsTlsOpts[@]}")" \
-            || httpdImageJson='[]'
+            || listRc=$?
+        if (( listRc != 0 )); then
+            acsFailureMsg="ACS image listing failed (rc=${listRc})"
+            (( attempt == retries )) || sleep "${retryInterval}"
+            continue
+        fi
         # Read the record only out of a single-element answer.  Two or more
         # matching records are named and retried instead of being read: jq
         # would otherwise concatenate their fields, and a record whose cves is
         # null could satisfy the guard below through a sibling record.
-        matchCount=$(echo "${httpdImageJson}" | /tmp/jq 'length')
+        matchCount=$(echo "${httpdImageJson}" | jq 'length')
+        acsFailureMsg="ACS returned no matching image for ${deployedRepo}"
         if (( matchCount > 1 )); then
-            multiMatchCount="${matchCount}"
+            acsFailureMsg="ACS returned ${matchCount} matching records for ${deployedRepo}; the check accepts exactly one record"
             cves=''
             : "Attempt ${attempt}/${retries}: ${matchCount} ACS records match ${deployedRepo}; waiting for a single matching record"
         elif (( matchCount == 1 )); then
@@ -679,12 +671,13 @@ def lastn($d): split("/") | .[-$d:] | join("/");
             # be a JSON number, so a value such as "pending" cannot stand in
             # for a completed scan.  A completed scan with zero CVEs is
             # accepted, because 0 is a number.
-            recordValid=$(echo "${httpdImageJson}" | /tmp/jq -r '
+            acsFailureMsg="Matching ACS record has no completed scan"
+            recordValid=$(echo "${httpdImageJson}" | jq -r '
                 .[0]
                 | ((.id | type) == "string") and ((.id | length) > 0) and ((.cves | type) == "number")')
             if [ "${recordValid}" = "true" ]; then
-                cves=$(echo "${httpdImageJson}" | /tmp/jq -r '.[0].cves')
-                image=$(echo "${httpdImageJson}" | /tmp/jq '.[0].name // ""')
+                cves=$(echo "${httpdImageJson}" | jq -r '.[0].cves')
+                image=$(echo "${httpdImageJson}" | jq '.[0].name // ""')
                 : "Success: Found ${cves} CVEs for image ${image}"
                 isImageFound=true
                 break
@@ -694,16 +687,10 @@ def lastn($d): split("/") | .[-$d:] | join("/");
         [ "${attempt}" -lt "${retries}" ] && sleep "${retryInterval}"
     done
 
-    rm -f "${acsPassFile}" /tmp/acs-ingress-ca.crt /tmp/acs-central-ca.crt
+    rm -f "${acsPassFile}" "${runDir}/acs-ingress-ca.crt" "${runDir}/acs-central-ca.crt"
 
     if [ "${isImageFound}" != true ]; then
-        # Name the multi-match condition on exhaustion: a registry that keeps
-        # answering with several records is a different fault from a scan that
-        # never happened, and the row has to say which one it was.
-        if (( multiMatchCount > 1 )); then
-            acsFailureMsg="ACS returned ${multiMatchCount} matching records for ${deployedRepo} after $((retries * retryInterval))s; the check accepts exactly one record"
-            printf '%s\n' "ERROR: ${acsFailureMsg}" >&2
-        fi
+        printf '%s\n' "ERROR: ${acsFailureMsg}" >&2
         return 1
     fi
 
@@ -713,49 +700,15 @@ def lastn($d): split("/") | .[-$d:] | join("/");
 ################################################################################
 # Test Execution Setup
 ################################################################################
-# Load ExitTrap library for Component Readiness JUnit remapping
-# Per Best Practices: Use exact pattern from library documentation.
-eval "$(
-    typeset -a _fURL=()
-    type -t wget 1>/dev/null && _fURL=(wget -nv -O-) || _fURL=(curl -fsSL)
-    "${_fURL[@]}" \
-        https://raw.githubusercontent.com/RedHatQE/OpenShift-LP-QE--Tools/refs/heads/main/libs/bash/ci-operator/interop/common/ExitTrap--PostProcessPrep.sh
-)"
-
-# Post-process the JUnit XML for Component Readiness routing.  This runs from
-# the EXIT trap, which clears errexit first, so the helper is called unguarded:
-# `helper ... || warn` would disable errexit inside the helper and let a failed
-# merge continue into its archive and shared-copy steps.  The status is
-# inspected instead, and an unloaded helper (download failure) or a
-# post-processing failure is warned about without overwriting the script's
-# exit status.  The merged file name is passed explicitly: the library default
-# (jUnit.xml) is not picked up by the prow JUnit viewer (lowercase junit prefix
-# required) and collides with other steps in shared storage.
-PostProcessJunit () {
-    typeset -i postProcessRc=0
-    if type -t ExitTrap--PostProcessPrep 1>/dev/null; then
-        ExitTrap--PostProcessPrep junit--interop-acm-security-scan-ctr-img-acs-app-deployment.xml
-        postProcessRc=$?
-        if (( postProcessRc != 0 )); then
-            printf '%s\n' "WARNING: junit post-processing failed (rc=${postProcessRc})" >&2
-        fi
-    else
-        printf '%s\n' "WARNING: ExitTrap--PostProcessPrep not available, skipping junit remapping" >&2
-    fi
-    true
-}
-
 # Set trap to generate JUnit XML and remap for Component Readiness
-# Integrates existing GenerateJunitXml function with ExitTrap library
 # errexit is off inside the trap so one failing report step cannot skip the
 # rest, and the credential file is removed here so it does not survive an
 # early return.
 trap '{(
     set +e
     GenerateJunitXml
-    PostProcessJunit
-    _propagate_junit
-    rm -f /tmp/acs-admin-password
+    bash "${junitPublisher}" "${junitFile}" "${mergedJunitFile}" || echo "WARNING: JUnit post-processing failed" >&2
+    rm -rf -- "${runDir}"
     true
 )}' EXIT
 

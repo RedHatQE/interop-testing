@@ -9,6 +9,6 @@
     { "name": "[sig-cnv-network] network harness is wired", "product": "cnv", "category": "cnv-network", "labels": ["CNV-E2E", "SMOKE"], "lifecycle": "informing", "command": ["bash", "-c", "echo 'cnv network harness ok'"] },
     { "name": "[sig-cnv-network] a VM attaches to a secondary network", "product": "cnv", "category": "cnv-network", "labels": ["CNV-E2E"], "lifecycle": "informing", "skipIfEnvUnset": ["KUBECONFIG"], "command": ["bash", "-c", "oc get crd network-attachment-definitions.k8s.cni.cncf.io"] },
 
-    { "name": "[sig-cnv-migration] live migration completes", "product": "cnv", "category": "cnv-migration", "labels": ["CNV-E2E"], "lifecycle": "informing", "skipIfEnvUnset": ["KUBECONFIG"], "command": ["bash", "-c", "echo 'would run live migration'"] }
+    { "name": "[sig-cnv-migration] live migration completes", "product": "cnv", "category": "cnv-migration", "labels": ["CNV-E2E"], "lifecycle": "informing", "skipIfEnvUnset": ["KUBECONFIG"], "command": ["bash", "-c", "echo 'would run live migration'; exit 2"] }
   ]
 }

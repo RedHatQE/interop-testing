@@ -150,7 +150,7 @@
       "command": [
         "bash",
         "-c",
-        "echo 'would check acm gre reporting'"
+        "echo 'would check acm gre reporting'; exit 2"
       ]
     },
     {
@@ -199,7 +199,7 @@
       "command": [
         "bash",
         "-c",
-        "echo 'would verify VM-governing policy'"
+        "echo 'would verify VM-governing policy'; exit 2"
       ]
     },
     {

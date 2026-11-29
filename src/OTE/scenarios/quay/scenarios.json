@@ -49,7 +49,7 @@
       "command": [
         "bash",
         "-c",
-        "echo 'would push and list tags'"
+        "echo 'would push and list tags'; exit 2"
       ]
     },
     {
@@ -67,7 +67,7 @@
       "command": [
         "bash",
         "-c",
-        "echo 'would create organization'"
+        "echo 'would create organization'; exit 2"
       ]
     },
     {
@@ -85,7 +85,7 @@
       "command": [
         "bash",
         "-c",
-        "echo 'would manage team membership'"
+        "echo 'would manage team membership'; exit 2"
       ]
     },
     {
@@ -103,7 +103,7 @@
       "command": [
         "bash",
         "-c",
-        "echo 'would create robot account'"
+        "echo 'would create robot account'; exit 2"
       ]
     },
     {
@@ -121,7 +121,7 @@
       "command": [
         "bash",
         "-c",
-        "echo 'would grant robot permissions'"
+        "echo 'would grant robot permissions'; exit 2"
       ]
     },
     {
