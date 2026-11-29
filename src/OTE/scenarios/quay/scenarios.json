@@ -1,0 +1,149 @@
+{
+  "scenarios": [
+    {
+      "name": "[sig-quay-repository] Quay web e2e harness is wired",
+      "product": "quay",
+      "category": "quay-repository",
+      "labels": [
+        "OPP",
+        "QUAY-E2E",
+        "SMOKE"
+      ],
+      "lifecycle": "informing",
+      "command": [
+        "bash",
+        "-c",
+        "echo 'quay repository harness ok'"
+      ]
+    },
+    {
+      "name": "[sig-quay-repository] create and browse a repository",
+      "product": "quay",
+      "category": "quay-repository",
+      "labels": [
+        "OPP",
+        "QUAY-E2E"
+      ],
+      "lifecycle": "informing",
+      "skipIfEnvUnset": [
+        "QUAY_URL"
+      ],
+      "command": [
+        "bash",
+        "-c",
+        "pnpm --dir ${QUAY_WEB_DIR:-web} run test:e2e -- playwright/repository.spec.ts"
+      ]
+    },
+    {
+      "name": "[sig-quay-repository] push and list image tags",
+      "product": "quay",
+      "category": "quay-repository",
+      "labels": [
+        "OPP",
+        "QUAY-E2E"
+      ],
+      "lifecycle": "informing",
+      "skipIfEnvUnset": [
+        "QUAY_URL"
+      ],
+      "command": [
+        "bash",
+        "-c",
+        "echo 'would push and list tags'; exit 2"
+      ]
+    },
+    {
+      "name": "[sig-quay-organization] create an organization",
+      "product": "quay",
+      "category": "quay-organization",
+      "labels": [
+        "OPP",
+        "QUAY-E2E"
+      ],
+      "lifecycle": "informing",
+      "skipIfEnvUnset": [
+        "QUAY_URL"
+      ],
+      "command": [
+        "bash",
+        "-c",
+        "echo 'would create organization'; exit 2"
+      ]
+    },
+    {
+      "name": "[sig-quay-organization] manage team membership",
+      "product": "quay",
+      "category": "quay-organization",
+      "labels": [
+        "OPP",
+        "QUAY-E2E"
+      ],
+      "lifecycle": "informing",
+      "skipIfEnvUnset": [
+        "QUAY_URL"
+      ],
+      "command": [
+        "bash",
+        "-c",
+        "echo 'would manage team membership'; exit 2"
+      ]
+    },
+    {
+      "name": "[sig-quay-robot] create a robot account",
+      "product": "quay",
+      "category": "quay-robot",
+      "labels": [
+        "OPP",
+        "QUAY-E2E"
+      ],
+      "lifecycle": "informing",
+      "skipIfEnvUnset": [
+        "QUAY_URL"
+      ],
+      "command": [
+        "bash",
+        "-c",
+        "echo 'would create robot account'; exit 2"
+      ]
+    },
+    {
+      "name": "[sig-quay-robot] grant robot repository permissions",
+      "product": "quay",
+      "category": "quay-robot",
+      "labels": [
+        "OPP",
+        "QUAY-E2E"
+      ],
+      "lifecycle": "informing",
+      "skipIfEnvUnset": [
+        "QUAY_URL"
+      ],
+      "command": [
+        "bash",
+        "-c",
+        "echo 'would grant robot permissions'; exit 2"
+      ]
+    },
+    {
+      "name": "[sig-quay-smoke] Quay registry integration with ACS and ODF",
+      "product": "quay",
+      "category": "quay-smoke",
+      "labels": [
+        "OPP",
+        "SMOKE"
+      ],
+      "lifecycle": "informing",
+      "skipIfEnvUnset": [
+        "KUBECONFIG"
+      ],
+      "workDir": "${OTE__TS__DIR}/quay/smoke/acs-odf/registry",
+      "command": [
+        "bash",
+        "ote.sh"
+      ],
+      "tags": {
+        "TS": "smoke/acs-odf/registry"
+      }
+    }
+  ]
+}
