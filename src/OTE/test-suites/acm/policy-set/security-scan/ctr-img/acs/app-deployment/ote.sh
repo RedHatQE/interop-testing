@@ -783,7 +783,9 @@ elif ! grep -qi quayintegration <<< "${apiOutput}"; then
         testFailureMsg["${test}"]="QuayIntegration CRD not available - Quay Bridge Operator not installed"
     done
 
-    exit 0
+    # Exit 2 is the OTE adapter's skip signal: the JUnit rows above stay
+    # visible, and the scenario reports as skipped instead of passed.
+    exit 2
 fi
 
 typeset getOutput=""

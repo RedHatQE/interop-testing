@@ -4,6 +4,13 @@ set -euxo pipefail; shopt -s inherit_errexit
 # Restrictive default permissions: anything this step writes is owner-only.
 umask 077
 
+# Optional tuning inputs are defaulted here so the indirect reads below and
+# the compliance wait never hit an unbound-variable exit under set -u when a
+# caller leaves them unset (an unset override must behave like an empty one).
+: "${LPC_LP_OPP__QUAY__OPERATOR_CHANNEL:=}"
+: "${LPC_LP_OPP__ODF__OPERATOR_CHANNEL:=}"
+: "${LPC_LP_OPP__ACM_PS__SKIP_POLICIES:=}"
+
 # Hard wall-clock budget for the whole step.  The ref timeout is 2h with a
 # 5m grace period; the budget stops short of it so a phase that hits the
 # limit can record its failure row and let the EXIT trap write the JUnit

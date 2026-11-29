@@ -149,7 +149,10 @@ invalid `timeout` rejected.
 3. `exec.CommandContext(command[0], command[1:]...)` with `cmd.Dir = workDir`,
    `cmd.Env = os.Environ()` + `env`; combined stdout/stderr captured into
    `Output`.
-4. Exit `0` → `passed`; non‑zero → `failed` (error recorded).
+4. Exit `0` → `passed`; exit `2` → `skipped` (the runner's skip signal for a
+   test that legitimately cannot run); any other non‑zero → `failed` (error
+   recorded). A timed-out subprocess is killed together with its process
+   group and reports `failed`.
 
 It also sets `Lifecycle`, `Timeout`, tags, `Labels`, and `Include` (env gating)
 on the spec. Tags are built by **merging the scenario's `tags` object first,
@@ -408,7 +411,7 @@ done
 |------|-------|
 | Add a test | Add a `ScenarioSpec` to `scenarios/<product>/scenarios.json`; `make build`. |
 | Add a label (e.g. `OPP`) | Add the string to the scenarios' `labels`; optionally add a `*/opp` suite in `main.go`; `make build`. |
-| Add a functional area | New `category` value in JSON + a suite in `main.go` with `tags["category"]=="<new>"`; `make build`. |
+| Add a functional area | New `category` value in JSON + a suite in `main.go` with `"category" in tags && tags["category"]=="<new>"`; `make build`. |
 | Add a product | New `scenarios/<new>/scenarios.json`; add `<new>` to `//go:embed` in `embed.go`; add the extension + suites in `main.go`; `make build`. |
 | Wire a real runner | Replace the scenario `command` with the real invocation (Playwright/pytest/roxctl/oc/script); ensure its tooling is on the test‑step image. |
 

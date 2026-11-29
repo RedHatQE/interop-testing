@@ -203,8 +203,11 @@ own component's tests. (`AddGlobalSuite` omits the guard.)
 Combine axes with `&&` in one qualifier, e.g. policy‑area smoke:
 
 ```
-tags["category"] == "acm-policy" && labels.exists(l, l=="SMOKE")
+"category" in tags && tags["category"] == "acm-policy" && labels.exists(l, l=="SMOKE")
 ```
+
+(`category` is an optional tag, so guard key existence before indexing it;
+only `product` is always present.)
 
 CEL variables available to qualifiers: `source`, `name`, `originalName`,
 `labels` (list), `tags` (map), `codeLocations` (list).
@@ -337,8 +340,16 @@ run them:
 | Product | Needs |
 |---------|-------|
 | acm, odf, cnv | `KUBECONFIG` (a cluster) |
-| quay | `QUAY_URL` (and `QUAY_WEB_DIR` for the Playwright scenario) |
+| quay | `KUBECONFIG` (a cluster, for the registry smoke runner) or `QUAY_URL` (and `QUAY_WEB_DIR` for the Playwright scenario) |
 | acs | `ROX_ENDPOINT` (an ACS Central) |
+
+Script-backed scenarios also need the on-disk `test-suites/` assets; a
+`make`-driven run exports the location for you, but a direct
+`./ote--interop` run does not:
+
+```bash
+export OTE__TS__DIR="$PWD/test-suites"   # before ./ote--interop run-suite ...
+```
 
 ---
 
@@ -362,7 +373,7 @@ That's it — no Go changes if it reuses existing categories/labels/suites.
 ### Add a new functional area (category) + suite
 
 1. Give the new tests a new `category` value in the JSON.
-2. Add a suite in `main.go`: `Qualifiers: []string{`tags["category"] == "<new>"`}`.
+2. Add a suite in `main.go`: `Qualifiers: []string{`"category" in tags && tags["category"] == "<new>"`}`.
 3. `make build`.
 
 ### Add a whole new product

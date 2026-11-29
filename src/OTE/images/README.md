@@ -52,10 +52,14 @@ images:
   to: ote-interop
 ```
 
-The binary is extracted and used in test steps:
+The binary is extracted and used in test steps. Script-backed scenarios also
+need the `test-suites` assets and the env var pointing at them, and the
+consuming test-step pod provides cluster tooling (`oc`, `skopeo`):
 
 ```bash
 oc image extract "${OTE_INTEROP_IMAGE}" \
-  --path /home/ote/bin/ote--interop:/home/ote/bin/ \
+  --path /home/ote/bin/ote--interop:/usr/local/bin/ \
+  --path /home/ote/test-suites:/home/ote/test-suites/ \
   --confirm
+export OTE__TS__DIR=/home/ote/test-suites
 ```

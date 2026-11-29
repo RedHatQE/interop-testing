@@ -21,10 +21,13 @@ RUN GO_COMPLIANCE_POLICY="exempt_all" go build \
 # Runtime image
 FROM registry.access.redhat.com/ubi9/ubi-minimal:latest
 
-# Install required tools and create OTE directory
+# Install required tools and create OTE directory.
+# python3 and jq are runtime dependencies of the test-suite scripts; oc and
+# skopeo are provided by the consuming test-step pod (see README: the
+# adapter inherits the pod's environment and tooling).
 RUN <<EOF
 set -exo pipefail
-microdnf install -y bash gzip tar git
+microdnf install -y bash gzip tar git python3 jq
 microdnf clean all
 mkdir -p /home/ote/bin
 EOF

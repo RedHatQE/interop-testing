@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	et "github.com/openshift-eng/openshift-tests-extension/pkg/extension/extensiontests"
 )
@@ -110,20 +111,34 @@ func TestSkipIfEnvUnset(t *testing.T) {
 }
 
 // TestSpecRunTimeout verifies that a scenario timeout produces a failure,
-// not a hang.
+// not a hang, and that the duration is recorded in milliseconds (the
+// framework's JUnit conversion divides by 1000).
 func TestSpecRunTimeout(t *testing.T) {
 	manifest := `{"scenarios":[
-		{"name":"[sig-x] slow","product":"x","command":["sleep","5"],"timeout":"100ms"}
+		{"name":"[sig-x] slow","product":"x","command":["bash","-c","sleep 30; echo done"],"timeout":"200ms"}
 	]}`
 	specs, err := BuildSpecsByProduct([]byte(manifest))
 	if err != nil {
 		t.Fatalf("BuildSpecsByProduct: %v", err)
 	}
 	var got string
+	var duration int64
+	wallStart := time.Now()
 	specs["x"].Walk(func(spec *et.ExtensionTestSpec) {
-		got = string(spec.Run(context.Background()).Result)
+		res := spec.Run(context.Background())
+		got = string(res.Result)
+		duration = res.Duration
 	})
 	if got != "failed" {
 		t.Errorf("timed-out scenario result = %q, want failed", got)
+	}
+	// The subprocess (and its sleep descendant) must be killed at the
+	// timeout, not waited out: the whole run stays well under the sleep.
+	if wall := time.Since(wallStart); wall > 10*time.Second {
+		t.Errorf("run took %v; cancellation did not reach the subprocess", wall)
+	}
+	// Duration is milliseconds: a sub-second run must not look like hours.
+	if duration < 0 || duration > 60_000 {
+		t.Errorf("duration = %d ms; expected a milliseconds-scale value", duration)
 	}
 }

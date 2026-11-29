@@ -1108,7 +1108,9 @@ function Main () {
         for t in "${allTests[@]}"; do
             RecordResult "${t}" "skipped" "Quay not deployed"
         done
-        exit 0
+        # Exit 2 is the OTE adapter's skip signal (DiscoverQuay returns 1
+        # only on verified absence); a failed discovery stays exit 1.
+        exit 2
     elif (( discoverRc != 0 )); then
         for t in "${allTests[@]}"; do
             RecordResult "${t}" "failed" "Quay discovery failed (rc=${discoverRc})"

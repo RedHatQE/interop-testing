@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path"
+	"syscall"
 	"time"
 
 	"github.com/openshift-eng/openshift-tests-extension/pkg/dbtime"
@@ -193,6 +194,19 @@ func runScenario(ctx context.Context, sc ScenarioSpec, timeout time.Duration) *e
 	for k, v := range sc.Env {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}
+	// Each scenario runs in its own process group so that cancellation
+	// reaches subprocess descendants (e.g. a bash -c pipeline), not only the
+	// direct child. Cancel signals the whole group; WaitDelay bounds output
+	// draining if a descendant still holds the pipe. (Linux target: the CI
+	// image and the Makefile both build for linux.)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		if cmd.Process != nil {
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		}
+		return cmd.Process.Kill()
+	}
+	cmd.WaitDelay = 5 * time.Second
 
 	var buf bytes.Buffer
 	cmd.Stdout = &buf
@@ -221,7 +235,9 @@ func result(sc ScenarioSpec, start, end time.Time, res et.Result, output, errMsg
 	r := &et.ExtensionTestResult{
 		Name:      sc.Name,
 		Lifecycle: lifecycle(sc.Lifecycle),
-		Duration:  int64(end.Sub(start)),
+		// The framework's result consumers treat Duration as milliseconds
+		// (JUnit seconds = Duration / 1000), so store milliseconds here.
+		Duration:  end.Sub(start).Milliseconds(),
 		StartTime: &s,
 		EndTime:   &e,
 		Result:    res,
