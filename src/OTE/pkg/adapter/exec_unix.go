@@ -29,3 +29,16 @@ func setupProcessGroup(cmd *exec.Cmd) {
 	}
 	cmd.WaitDelay = 5 * time.Second
 }
+
+// killOrphanedGroup cleans up process-group members that outlive the direct
+// child: a command like `bash -c "sleep 30 &"` exits successfully while a
+// background descendant keeps holding the output pipe. Run reports that case
+// with os.ErrWaitDelay once WaitDelay has closed the pipes. The pgid stays
+// reserved while any group member lives, so signaling it cannot hit an
+// unrelated process, and it is a no-op (ESRCH) on an empty group.
+func killOrphanedGroup(cmd *exec.Cmd, runErr error) {
+	if cmd.Process == nil || !waitDelayExpired(runErr) {
+		return
+	}
+	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+}

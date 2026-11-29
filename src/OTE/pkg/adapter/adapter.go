@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path"
+	"strings"
 	"time"
 
 	"github.com/openshift-eng/openshift-tests-extension/pkg/dbtime"
@@ -204,16 +205,18 @@ func runScenario(ctx context.Context, sc ScenarioSpec, timeout time.Duration) *e
 
 	res := et.ResultPassed
 	errMsg := ""
-	if err := cmd.Run(); err != nil {
+	runErr := cmd.Run()
+	killOrphanedGroup(cmd, runErr)
+	if runErr != nil {
 		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) && exitErr.ExitCode() == 2 {
+		if errors.As(runErr, &exitErr) && exitErr.ExitCode() == 2 {
 			// Exit code 2 is this adapter's skip signal: the scenario
 			// determined it cannot run in the current environment.
 			res = et.ResultSkipped
 			errMsg = "subprocess exited with code 2 (skipped)"
 		} else {
 			res = et.ResultFailed
-			errMsg = err.Error()
+			errMsg = runErr.Error()
 		}
 	}
 	return result(sc, start, time.Now(), res, buf.String(), errMsg)
@@ -237,4 +240,15 @@ func result(sc ScenarioSpec, start, end time.Time, res et.Result, output, errMsg
 		r.Error = errMsg
 	}
 	return r
+}
+
+// waitDelayExpired reports whether Run ended with the os/exec WaitDelay
+// expiry error, which is how a successfully-exited child that left
+// descendants holding the output pipe surfaces. The os.ErrWaitDelay
+// symbol is only available from Go 1.24 while this module targets the
+// 1.23 language level (matching the CI image toolchain), so match the
+// error message, which has been stable since the behavior was introduced.
+func waitDelayExpired(err error) bool {
+	return err != nil && strings.Contains(err.Error(),
+		"exec: WaitDelay expired before I/O complete")
 }

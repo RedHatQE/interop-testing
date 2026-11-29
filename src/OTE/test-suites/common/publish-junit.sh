@@ -8,10 +8,13 @@ rc=0
 python3 "$(dirname "${BASH_SOURCE[0]}")/publish-junit.py" "${raw}" "${merged}" || rc=$?
 if (( rc != 0 )); then
     # Keep the current raw artifact and retire any merged artifact left by a
-    # previous run. The shared collector always uses the canonical merged name.
-    if [[ -s "${raw}" ]]; then
-        rm -f -- "${artifactDir}/${merged}" || exit 1
-        if [[ -n "${SHARED_DIR:-}" ]]; then
+    # previous run. The shared collector always uses the canonical merged
+    # name, so a stale report must not survive even when this run produced
+    # no (or an empty) raw report.
+    rm -f -- "${artifactDir}/${merged}" || exit 1
+    if [[ -n "${SHARED_DIR:-}" ]]; then
+        rm -f -- "${SHARED_DIR}/${merged}" || exit 1
+        if [[ -s "${raw}" ]]; then
             cp -- "${raw}" "${SHARED_DIR}/${merged}" || exit 1
         fi
     fi

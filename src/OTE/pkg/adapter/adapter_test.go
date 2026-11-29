@@ -2,6 +2,8 @@ package adapter
 
 import (
 	"context"
+	"os/exec"
+	"runtime"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -110,12 +112,41 @@ func TestSkipIfEnvUnset(t *testing.T) {
 	}
 }
 
+// The descendant is started under a distinctive argv[0] (via exec -a) so
+// the probe cannot match unrelated processes (or a wrapper shell whose
+// command line happens to contain the pattern).
+const descendantProbe = "ote-adapter-descendant-probe"
+
+// descendantGone polls for the placeholder descendant used by the
+// cancellation tests and reports whether it exited. A bare elapsed-time
+// assertion cannot distinguish group cancellation from WaitDelay closing
+// the pipes while the descendant lives on.
+func descendantGone(t *testing.T) bool {
+	t.Helper()
+	if runtime.GOOS != "linux" {
+		return true
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		// The pattern is anchored: a wrapper shell whose command line
+		// merely mentions the probe name must not count as a live
+		// descendant.
+		out, err := exec.Command("pgrep", "-f", "^"+descendantProbe).Output()
+		if err != nil || len(out) == 0 {
+			return true
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return false
+}
+
 // TestSpecRunTimeout verifies that a scenario timeout produces a failure,
-// not a hang, and that the duration is recorded in milliseconds (the
-// framework's JUnit conversion divides by 1000).
+// not a hang, that the whole process group dies with the child, and that
+// the duration is recorded in milliseconds (the framework's JUnit
+// conversion divides by 1000).
 func TestSpecRunTimeout(t *testing.T) {
 	manifest := `{"scenarios":[
-		{"name":"[sig-x] slow","product":"x","command":["bash","-c","sleep 30; echo done"],"timeout":"200ms"}
+		{"name":"[sig-x] slow","product":"x","command":["bash","-c","exec -a ote-adapter-descendant-probe sleep 259; echo done"],"timeout":"200ms"}
 	]}`
 	specs, err := BuildSpecsByProduct([]byte(manifest))
 	if err != nil {
@@ -137,8 +168,44 @@ func TestSpecRunTimeout(t *testing.T) {
 	if wall := time.Since(wallStart); wall > 10*time.Second {
 		t.Errorf("run took %v; cancellation did not reach the subprocess", wall)
 	}
+	if !descendantGone(t) {
+		t.Errorf("sleep descendant still alive after cancellation; the process group was not killed")
+	}
 	// Duration is milliseconds: a sub-second run must not look like hours.
 	if duration < 0 || duration > 60_000 {
 		t.Errorf("duration = %d ms; expected a milliseconds-scale value", duration)
+	}
+}
+
+// TestSpecRunOrphanedDescendant covers a command that exits successfully
+// while a background descendant keeps holding the output pipe: Run ends
+// with the WaitDelay expiry, the scenario reports failed, and the
+// descendant does not outlive the run.
+func TestSpecRunOrphanedDescendant(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("orphan probe relies on bash and pgrep")
+	}
+	manifest := `{"scenarios":[
+		{"name":"[sig-x] orphan","product":"x","command":["bash","-c","exec -a ote-adapter-descendant-probe sleep 259 & echo started"]}
+	]}`
+	specs, err := BuildSpecsByProduct([]byte(manifest))
+	if err != nil {
+		t.Fatalf("BuildSpecsByProduct: %v", err)
+	}
+	var got string
+	var output string
+	specs["x"].Walk(func(spec *et.ExtensionTestSpec) {
+		res := spec.Run(context.Background())
+		got = string(res.Result)
+		output = res.Output
+	})
+	if got != "failed" {
+		t.Errorf("orphaning scenario result = %q, want failed (WaitDelay expiry)", got)
+	}
+	if !strings.Contains(output, "started") {
+		t.Errorf("orphaning scenario output = %q, want the child output before the delay expiry", output)
+	}
+	if !descendantGone(t) {
+		t.Errorf("background sleep still alive after Run; the orphaned group was not cleaned up")
 	}
 }

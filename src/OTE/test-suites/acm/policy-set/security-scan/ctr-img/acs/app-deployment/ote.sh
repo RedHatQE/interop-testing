@@ -311,30 +311,56 @@ json.dump(bc,sys.stdout,indent=2)
     typeset -g deployedDigestNote=''
     typeset podSelector=''
     typeset appContainer=''
+    # The image reference, container name, selector and generation are read
+    # in ONE call.  The generation lets the digest snapshot below detect a
+    # rollout that started after this read: the reference and the running
+    # pods must describe the same revision, or the scan would certify a
+    # digest the deployment no longer runs.  The whole read+snapshot is
+    # retried a bounded number of times when the generation moves under it.
+    # The image reference, container name, selector and generation are read
+    # in ONE call.  The generation lets the digest snapshot detect a rollout
+    # that started after the read: the reference and the running pods must
+    # describe the same revision, or the scan would certify a digest the
+    # deployment no longer runs.  The whole read+snapshot is retried a
+    # bounded number of times when the generation moves under it.
     typeset deploymentFacts=''
-    deploymentFacts="$(oc get deployment httpd-example -n e2e-opp -o json | python3 -c "
+    typeset digestList=''
+    typeset -i digestCount=0
+    typeset -i snapshotGen=0
+    typeset -i snapshotAttempt=0
+    while (( snapshotAttempt < 3 )); do
+        snapshotAttempt=$(( snapshotAttempt + 1 ))
+        deployedImage=''
+        deployedImageDigest=''
+        podSelector=''
+        appContainer=''
+        deploymentFacts="$(oc get deployment httpd-example -n e2e-opp -o json | python3 -c "
 import json, sys
 
 try:
-    spec = json.load(sys.stdin).get('spec') or {}
+    doc = json.load(sys.stdin)
+    spec = doc.get('spec') or {}
     containers = ((spec.get('template') or {}).get('spec') or {}).get('containers') or []
     labels = (spec.get('selector') or {}).get('matchLabels') or {}
+    meta = doc.get('metadata') or {}
 except Exception:
     sys.exit(1)
 if not labels or not containers:
     sys.exit(1)
-sys.stdout.write('%s\t%s\t%s' % ((containers[0].get('image') or ''),
+sys.stdout.write('%s\t%s\t%s\t%s' % ((containers[0].get('image') or ''),
                                  (containers[0].get('name') or ''),
-                                 ','.join('%s=%s' % (k, labels[k]) for k in sorted(labels))))
+                                 ','.join('%s=%s' % (k, labels[k]) for k in sorted(labels)),
+                                 meta.get('generation') or 0))
 ")" || deploymentFacts=''
-    if [[ -n "${deploymentFacts}" ]]; then
-        IFS=$'\t' read -r deployedImage appContainer podSelector <<< "${deploymentFacts}"
-    fi
-    typeset digestList=''
-    typeset -i digestCount=0
-    if [[ -z "${podSelector}" ]]; then
-        deployedDigestNote="the pod selector could not be read"
-    else
+        if [[ -z "${deploymentFacts}" ]]; then
+            deployedDigestNote="the deployment facts could not be read"
+            break
+        fi
+        IFS=$'\t' read -r deployedImage appContainer podSelector snapshotGen <<< "${deploymentFacts}"
+        if [[ -z "${podSelector}" ]]; then
+            deployedDigestNote="the pod selector could not be read"
+            break
+        fi
         # Terminating pods are left out of the digest snapshot: Kubernetes
         # removes them from the Deployment replica counts before they exit, so
         # a pod that still reports Running with the previous build's digest
@@ -363,9 +389,22 @@ for pod in items:
             digests.add(match.group(0))
 sys.stdout.write('\n'.join(sorted(digests)))
 " "${appContainer}")" || digestList=''
+        # The reference and generation are re-read after the snapshot: if
+        # either moved, the pods that were just read belong to a different
+        # revision than the reference, so the snapshot is taken again.
         local currentImage
-        if ! currentImage=$(oc get deployment httpd-example -n e2e-opp -o jsonpath='{.spec.template.spec.containers[0].image}') || [[ "${currentImage}" != "${deployedImage}" ]]; then
-            case1FailureMsg="Deployment image changed or could not be verified during pod inspection"
+        typeset -i currentGen=-1
+        if ! currentImage=$(oc get deployment httpd-example -n e2e-opp -o jsonpath='{.spec.template.spec.containers[0].image}'); then
+            case1FailureMsg="Deployment image could not be re-read during pod inspection"
+            return 1
+        fi
+        currentGen=$(oc get deployment httpd-example -n e2e-opp -o jsonpath='{.metadata.generation}') || currentGen=-1
+        if [[ "${currentImage}" != "${deployedImage}" ]] || (( currentGen != snapshotGen )); then
+            if (( snapshotAttempt < 3 )); then
+                sleep 5
+                continue
+            fi
+            case1FailureMsg="Deployment image or generation changed during pod inspection and did not settle"
             return 1
         fi
         digestCount=$(printf '%s\n' "${digestList}" | sed '/^$/d' | wc -l)
@@ -376,7 +415,8 @@ sys.stdout.write('\n'.join(sorted(digests)))
         else
             deployedDigestNote="no running pod reports an image digest"
         fi
-    fi
+        break
+    done
 
     # Collect final status
     oc get build,po,deployment -n e2e-opp || true

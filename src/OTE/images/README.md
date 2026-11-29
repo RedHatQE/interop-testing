@@ -57,9 +57,13 @@ need the `test-suites` assets and the env var pointing at them, and the
 consuming test-step pod provides cluster tooling (`oc`, `skopeo`):
 
 ```bash
+# Destination directories must exist before extraction, and the extracted
+# binary needs its executable bit restored (oc image extract writes 0640).
+mkdir -p /usr/local/bin /home/ote/test-suites
 oc image extract "${OTE_INTEROP_IMAGE}" \
   --path /home/ote/bin/ote--interop:/usr/local/bin/ \
   --path /home/ote/test-suites:/home/ote/test-suites/ \
   --confirm
+chmod +x /usr/local/bin/ote--interop
 export OTE__TS__DIR=/home/ote/test-suites
 ```

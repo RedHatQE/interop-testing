@@ -14,3 +14,10 @@ import (
 func setupProcessGroup(cmd *exec.Cmd) {
 	cmd.WaitDelay = 5 * time.Second
 }
+
+// killOrphanedGroup is a no-op on Windows: there is no POSIX process group
+// to clean up.
+func killOrphanedGroup(cmd *exec.Cmd, runErr error) {
+	_ = cmd
+	_ = runErr
+}

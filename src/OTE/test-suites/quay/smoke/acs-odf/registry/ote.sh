@@ -699,7 +699,7 @@ if pick:
         RecordResult "${testName}" "failed" "Could not select a Quay ObjectBucketClaim in namespace ${QUAY_NS} (helper exited ${obcPickRc})" "${elapsed}"
         return 1
     fi
-    if (( obcPickRc == 3 )); then
+    if [[ -z "${quayObc}" ]]; then
         elapsed=$(( $(date +%s) - start ))
         RecordResult "${testName}" "failed" "No ObjectBucketClaim found in Quay namespace ${QUAY_NS}" "${elapsed}"
         return 1
@@ -741,7 +741,7 @@ for item in data.get('items', []):
         RecordResult "${testName}" "failed" "Could not resolve the ObjectBucket for Quay OBC ${quayObc} (helper exited ${obPickRc})" "${elapsed}"
         return 1
     fi
-    if (( obPickRc == 3 )); then
+    if [[ -z "${obName}" ]]; then
         elapsed=$(( $(date +%s) - start ))
         RecordResult "${testName}" "failed" "No ObjectBucket found for Quay OBC ${quayObc}" "${elapsed}"
         return 1
