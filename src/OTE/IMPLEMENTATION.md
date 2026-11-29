@@ -350,7 +350,7 @@ GO_COMPLIANCE_POLICY="exempt_all" go build -ldflags "$(LDFLAGS)" -o ote--interop
 - Other targets: `make clean`, `make test`, `make list`, `make validate`.
 
 **Runtime assets (`OTE__TS__DIR`):** the Makefile exports
-`OTE__TS__DIR ?= $(PWD)/test-suites` (override with `make OTE__TS__DIR=/path …`).
+`OTE__TS__DIR ?= $(CURDIR)/test-suites` (override with `make OTE__TS__DIR=/path …`).
 It's the base directory where `test-suites/<product>/…` runner assets are expected
 at runtime; scenario `command`/`workDir` reference it (e.g.
 `${OTE__TS__DIR}/acm/policy-set/opp-bundle/deployment`). The CI image ships
