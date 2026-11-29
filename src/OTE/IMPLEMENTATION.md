@@ -8,7 +8,7 @@ architecture with a generic exec adapter (no Ginkgo).
 - **Module:** `github.com/RedHatQE/interop-testing/src/OTE`
 - **Binary / project root:** `ote--interop` / `src/OTE/` (in this repository)
 - **Go:** 1.23+ · **OTE framework:** `github.com/openshift-eng/openshift-tests-extension` (published pseudo‑version pin)
-- **Totals:** 5 components · **49 tests** · **34 suites**
+- **Totals:** 5 components · **49 tests** · **35 suites**
 
 > Companion doc: `README.md` (quick‑start oriented). This file is the deep
 > implementation reference and the current source‑of‑truth catalog snapshot.
@@ -88,7 +88,7 @@ component** (used when `--component` is omitted). All others require
 | Component identifier (`--component`) | Dir | Tests | Suites | Upstream reference (modeled, not pulled) |
 |--------------------------------------|-----|-------|--------|------------------------------------------|
 | `acm:layered-product:acm-tests` (default) | `scenarios/acm/` | 17 | 11 | ACM / `stolostron`; OPP upgrade commands script |
-| `quay:layered-product:quay-tests` | `scenarios/quay/` | 8 | 5 | `quay/quay` web Playwright e2e |
+| `quay:layered-product:quay-tests` | `scenarios/quay/` | 8 | 6 | `quay/quay` web Playwright e2e |
 | `acs:layered-product:acs-tests` | `scenarios/acs/` | 8 | 6 | `stackrox/stackrox` qa-tests-backend |
 | `odf:layered-product:odf-tests` | `scenarios/odf/` | 9 | 6 | `red-hat-storage/ocs-ci` (pytest) |
 | `cnv:layered-product:cnv-tests` | `scenarios/cnv/` | 7 | 6 | KubeVirt / OpenShift Virtualization |
@@ -209,7 +209,7 @@ CEL variables: `source`, `name`, `originalName`, `labels` (list), `tags` (map),
 > too, so every category-based qualifier carries the same `"category" in tags`
 > guard; only `product` is always present and needs none.
 
-### Quay — `quay:layered-product:quay-tests` (5)
+### Quay — `quay:layered-product:quay-tests` (6)
 | Suite | Qualifier |
 |-------|-----------|
 | `quay/web-e2e` | `labels.exists(l, l=="QUAY-E2E")` |
@@ -217,6 +217,7 @@ CEL variables: `source`, `name`, `originalName`, `labels` (list), `tags` (map),
 | `quay/repository` | `"category" in tags && tags["category"] == "quay-repository"` |
 | `quay/organization` | `"category" in tags && tags["category"] == "quay-organization"` |
 | `quay/robot` | `"category" in tags && tags["category"] == "quay-robot"` |
+| `quay/smoke` | `"category" in tags && tags["category"] == "quay-smoke"` |
 
 ### ACS — `acs:layered-product:acs-tests` (6)
 | Suite | Qualifier |
@@ -448,4 +449,4 @@ Relative to the `chaos-tests-extension` reference:
 
 ---
 
-*Snapshot generated from the live binary: 5 components, 49 tests, 34 suites.*
+*Snapshot generated from the live binary: 5 components, 49 tests, 35 suites.*

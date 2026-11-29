@@ -1,5 +1,5 @@
 # Ignore build artifacts
-ote--interop
+/ote--interop
 *.o
 *.a
 *.so

@@ -68,6 +68,7 @@ var products = []product{
 			{name: "quay/repository", qualifiers: []string{`"category" in tags && tags["category"] == "quay-repository"`}},
 			{name: "quay/organization", qualifiers: []string{`"category" in tags && tags["category"] == "quay-organization"`}},
 			{name: "quay/robot", qualifiers: []string{`"category" in tags && tags["category"] == "quay-robot"`}},
+			{name: "quay/smoke", qualifiers: []string{`"category" in tags && tags["category"] == "quay-smoke"`}},
 		},
 	},
 	{

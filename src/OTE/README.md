@@ -225,6 +225,9 @@ Qualifiers below omit the auto‑added `source == "<id>"` guard.
 | `acm/virt` | `labels.exists(l, l=="ACM-VIRT")` |
 | `acm/upgrade` | `"category" in tags && tags["category"] == "acm-upgrade"` |
 | `acm/policy` | `"category" in tags && tags["category"] == "acm-policy"` |
+| `acm/policy-set` | `"category" in tags && tags["category"] == "acm-policy-set"` |
+| `acm/policy-set/opp-bundle/deployment` | `"TS" in tags && tags["TS"] == "policy-set/opp-bundle/deployment"` |
+| `acm/lifecycle` | `"category" in tags && tags["category"] == "acm-lifecycle"` |
 | `acm/e2e` | `"category" in tags && tags["category"] == "acm-e2e"` |
 | `acm/gre` | `"category" in tags && tags["category"] == "acm-gre"` |
 | `acm/smoke` | `labels.exists(l, l=="SMOKE")` |
@@ -238,6 +241,7 @@ Qualifiers below omit the auto‑added `source == "<id>"` guard.
 | `quay/repository` | `"category" in tags && tags["category"] == "quay-repository"` |
 | `quay/organization` | `"category" in tags && tags["category"] == "quay-organization"` |
 | `quay/robot` | `"category" in tags && tags["category"] == "quay-robot"` |
+| `quay/smoke` | `"category" in tags && tags["category"] == "quay-smoke"` |
 
 ### ACS — `acs:layered-product:acs-tests`
 | Suite | Qualifier |
