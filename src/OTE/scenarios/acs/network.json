@@ -1,0 +1,38 @@
+{
+  "scenarios": [
+    {
+      "name": "[sig--acs--network] network graph renders flows",
+      "product": "acs",
+      "category": "acs--network",
+      "labels": [
+        "ACS-E2E"
+      ],
+      "lifecycle": "informing",
+      "skipIfEnvUnset": [
+        "ROX_ENDPOINT"
+      ],
+      "command": [
+        "bash",
+        "${OTE__TS__DIR}/utils/check-harness.sh",
+        "acs-network"
+      ]
+    },
+    {
+      "name": "[sig--acs--network] network policy simulation applies",
+      "product": "acs",
+      "category": "acs--network",
+      "labels": [
+        "ACS-E2E"
+      ],
+      "lifecycle": "informing",
+      "skipIfEnvUnset": [
+        "ROX_ENDPOINT"
+      ],
+      "command": [
+        "bash",
+        "${OTE__TS__DIR}/utils/check-harness.sh",
+        "acs-network"
+      ]
+    }
+  ]
+}

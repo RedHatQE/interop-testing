@@ -1,0 +1,36 @@
+{
+  "scenarios": [
+    {
+      "name": "[sig--cnv--vm] CNV e2e harness is wired",
+      "product": "cnv",
+      "category": "cnv--vm",
+      "labels": [
+        "CNV-E2E",
+        "SMOKE"
+      ],
+      "lifecycle": "informing",
+      "command": [
+        "bash",
+        "${OTE__TS__DIR}/utils/check-harness.sh",
+        "cnv-vm"
+      ]
+    },
+    {
+      "name": "[sig--cnv--vm] a VirtualMachine starts and reaches Running",
+      "product": "cnv",
+      "category": "cnv--vm",
+      "labels": [
+        "CNV-E2E"
+      ],
+      "lifecycle": "informing",
+      "skipIfEnvUnset": [
+        "KUBECONFIG"
+      ],
+      "command": [
+        "bash",
+        "-c",
+        "oc get kubevirt -A -o jsonpath='{.items[*].status.phase}' | grep -q Deployed"
+      ]
+    }
+  ]
+}

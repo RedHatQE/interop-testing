@@ -1,0 +1,36 @@
+{
+  "scenarios": [
+    {
+      "name": "[sig--odf--cephhealth] ODF e2e harness is wired",
+      "product": "odf",
+      "category": "odf--cephhealth",
+      "labels": [
+        "ODF-E2E",
+        "SMOKE"
+      ],
+      "lifecycle": "informing",
+      "command": [
+        "bash",
+        "${OTE__TS__DIR}/utils/check-harness.sh",
+        "odf-cephhealth"
+      ]
+    },
+    {
+      "name": "[sig--odf--cephhealth] Ceph cluster reports HEALTH_OK",
+      "product": "odf",
+      "category": "odf--cephhealth",
+      "labels": [
+        "ODF-E2E"
+      ],
+      "lifecycle": "informing",
+      "skipIfEnvUnset": [
+        "KUBECONFIG"
+      ],
+      "command": [
+        "bash",
+        "-c",
+        "oc get cephcluster -n openshift-storage -o jsonpath='{.items[*].status.ceph.health}' | grep -q HEALTH_OK"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "scenarios": [
+    {
+      "name": "[sig--acs--admission] admission harness is wired",
+      "product": "acs",
+      "category": "acs--admission",
+      "labels": [
+        "ACS-E2E",
+        "SMOKE"
+      ],
+      "lifecycle": "informing",
+      "command": [
+        "bash",
+        "${OTE__TS__DIR}/utils/check-harness.sh",
+        "acs-admission"
+      ]
+    },
+    {
+      "name": "[sig--acs--admission] admission controller blocks a violating deployment",
+      "product": "acs",
+      "category": "acs--admission",
+      "labels": [
+        "ACS-E2E"
+      ],
+      "lifecycle": "informing",
+      "skipIfEnvUnset": [
+        "ROX_ENDPOINT"
+      ],
+      "command": [
+        "bash",
+        "${OTE__TS__DIR}/utils/check-harness.sh",
+        "acs-admission"
+      ]
+    }
+  ]
+}

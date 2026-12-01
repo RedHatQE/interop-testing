@@ -1,0 +1,30 @@
+# Binary (CI rebuilds from source)
+/ote--interop
+
+# Go build artifacts
+*.exe
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+
+# Vim swap files
+*.swp
+*.swo
+*~
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Test results
+junit_*.xml
+test-results/
+
+# Go workspace
+go.work

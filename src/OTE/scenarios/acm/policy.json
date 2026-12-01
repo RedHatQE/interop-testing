@@ -1,0 +1,53 @@
+{
+  "scenarios": [
+    {
+      "name": "[sig--acm--policy] ACM policy harness is wired",
+      "product": "acm",
+      "category": "acm--policy",
+      "labels": [
+        "OPP",
+        "SMOKE"
+      ],
+      "lifecycle": "informing",
+      "command": [
+        "bash",
+        "${OTE__TS__DIR}/utils/check-harness.sh",
+        "acm-policy"
+      ]
+    },
+    {
+      "name": "[sig--acm--policy] ACM governance policy framework is installed",
+      "product": "acm",
+      "category": "acm--policy",
+      "labels": [
+        "OPP"
+      ],
+      "lifecycle": "informing",
+      "skipIfEnvUnset": [
+        "KUBECONFIG"
+      ],
+      "command": [
+        "bash",
+        "${OTE__TS__DIR}/utils/check-crd-exists.sh",
+        "policies.policy.open-cluster-management.io"
+      ]
+    },
+    {
+      "name": "[sig--acm--policy] ACM policy governs VirtualMachine resources",
+      "product": "acm",
+      "category": "acm--policy",
+      "labels": [
+        "ACM-VIRT"
+      ],
+      "lifecycle": "informing",
+      "skipIfEnvUnset": [
+        "KUBECONFIG"
+      ],
+      "command": [
+        "bash",
+        "${OTE__TS__DIR}/utils/check-harness.sh",
+        "acm-policy"
+      ]
+    }
+  ]
+}

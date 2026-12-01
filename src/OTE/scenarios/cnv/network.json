@@ -1,0 +1,36 @@
+{
+  "scenarios": [
+    {
+      "name": "[sig--cnv--network] network harness is wired",
+      "product": "cnv",
+      "category": "cnv--network",
+      "labels": [
+        "CNV-E2E",
+        "SMOKE"
+      ],
+      "lifecycle": "informing",
+      "command": [
+        "bash",
+        "${OTE__TS__DIR}/utils/check-harness.sh",
+        "cnv-network"
+      ]
+    },
+    {
+      "name": "[sig--cnv--network] a VM attaches to a secondary network",
+      "product": "cnv",
+      "category": "cnv--network",
+      "labels": [
+        "CNV-E2E"
+      ],
+      "lifecycle": "informing",
+      "skipIfEnvUnset": [
+        "KUBECONFIG"
+      ],
+      "command": [
+        "bash",
+        "${OTE__TS__DIR}/utils/check-crd-exists.sh",
+        "network-attachment-definitions.k8s.cni.cncf.io"
+      ]
+    }
+  ]
+}

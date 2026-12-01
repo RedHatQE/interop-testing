@@ -1,0 +1,149 @@
+[
+  {
+    "name": "[sig--odf--block] block harness is wired",
+    "labels": {
+      "ODF-E2E": {},
+      "SMOKE": {}
+    },
+    "tags": {
+      "category": "odf--block",
+      "product": "odf"
+    },
+    "resources": {
+      "isolation": {}
+    },
+    "source": "odf:layered-product:interop-test",
+    "lifecycle": "informing",
+    "environmentSelector": {}
+  },
+  {
+    "name": "[sig--odf--block] RBD PVC provisions and binds",
+    "labels": {
+      "ODF-E2E": {}
+    },
+    "tags": {
+      "category": "odf--block",
+      "product": "odf"
+    },
+    "resources": {
+      "isolation": {}
+    },
+    "source": "odf:layered-product:interop-test",
+    "lifecycle": "informing",
+    "environmentSelector": {}
+  },
+  {
+    "name": "[sig--odf--cephhealth] ODF e2e harness is wired",
+    "labels": {
+      "ODF-E2E": {},
+      "SMOKE": {}
+    },
+    "tags": {
+      "category": "odf--cephhealth",
+      "product": "odf"
+    },
+    "resources": {
+      "isolation": {}
+    },
+    "source": "odf:layered-product:interop-test",
+    "lifecycle": "informing",
+    "environmentSelector": {}
+  },
+  {
+    "name": "[sig--odf--cephhealth] Ceph cluster reports HEALTH_OK",
+    "labels": {
+      "ODF-E2E": {}
+    },
+    "tags": {
+      "category": "odf--cephhealth",
+      "product": "odf"
+    },
+    "resources": {
+      "isolation": {}
+    },
+    "source": "odf:layered-product:interop-test",
+    "lifecycle": "informing",
+    "environmentSelector": {}
+  },
+  {
+    "name": "[sig--odf--file] CephFS PVC provisions and binds",
+    "labels": {
+      "ODF-E2E": {}
+    },
+    "tags": {
+      "category": "odf--file",
+      "product": "odf"
+    },
+    "resources": {
+      "isolation": {}
+    },
+    "source": "odf:layered-product:interop-test",
+    "lifecycle": "informing",
+    "environmentSelector": {}
+  },
+  {
+    "name": "[sig--odf--file] CephFS supports ReadWriteMany",
+    "labels": {
+      "ODF-E2E": {}
+    },
+    "tags": {
+      "category": "odf--file",
+      "product": "odf"
+    },
+    "resources": {
+      "isolation": {}
+    },
+    "source": "odf:layered-product:interop-test",
+    "lifecycle": "informing",
+    "environmentSelector": {}
+  },
+  {
+    "name": "[sig--odf--object] object harness is wired",
+    "labels": {
+      "ODF-E2E": {},
+      "SMOKE": {}
+    },
+    "tags": {
+      "category": "odf--object",
+      "product": "odf"
+    },
+    "resources": {
+      "isolation": {}
+    },
+    "source": "odf:layered-product:interop-test",
+    "lifecycle": "informing",
+    "environmentSelector": {}
+  },
+  {
+    "name": "[sig--odf--object] NooBaa object bucket claim provisions",
+    "labels": {
+      "ODF-E2E": {}
+    },
+    "tags": {
+      "category": "odf--object",
+      "product": "odf"
+    },
+    "resources": {
+      "isolation": {}
+    },
+    "source": "odf:layered-product:interop-test",
+    "lifecycle": "informing",
+    "environmentSelector": {}
+  },
+  {
+    "name": "[sig--odf--object] RGW S3 endpoint is reachable",
+    "labels": {
+      "ODF-E2E": {}
+    },
+    "tags": {
+      "category": "odf--object",
+      "product": "odf"
+    },
+    "resources": {
+      "isolation": {}
+    },
+    "source": "odf:layered-product:interop-test",
+    "lifecycle": "informing",
+    "environmentSelector": {}
+  }
+]

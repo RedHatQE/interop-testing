@@ -1,0 +1,53 @@
+{
+  "scenarios": [
+    {
+      "name": "[sig--odf--object] object harness is wired",
+      "product": "odf",
+      "category": "odf--object",
+      "labels": [
+        "ODF-E2E",
+        "SMOKE"
+      ],
+      "lifecycle": "informing",
+      "command": [
+        "bash",
+        "${OTE__TS__DIR}/utils/check-harness.sh",
+        "odf-object"
+      ]
+    },
+    {
+      "name": "[sig--odf--object] NooBaa object bucket claim provisions",
+      "product": "odf",
+      "category": "odf--object",
+      "labels": [
+        "ODF-E2E"
+      ],
+      "lifecycle": "informing",
+      "skipIfEnvUnset": [
+        "KUBECONFIG"
+      ],
+      "command": [
+        "bash",
+        "${OTE__TS__DIR}/utils/check-crd-exists.sh",
+        "objectbucketclaims.objectbucket.io"
+      ]
+    },
+    {
+      "name": "[sig--odf--object] RGW S3 endpoint is reachable",
+      "product": "odf",
+      "category": "odf--object",
+      "labels": [
+        "ODF-E2E"
+      ],
+      "lifecycle": "informing",
+      "skipIfEnvUnset": [
+        "KUBECONFIG"
+      ],
+      "command": [
+        "bash",
+        "${OTE__TS__DIR}/utils/check-harness.sh",
+        "odf-object"
+      ]
+    }
+  ]
+}

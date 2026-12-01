@@ -1,0 +1,56 @@
+{
+  "scenarios": [
+    {
+      "name": "[sig--quay--repository] Quay web e2e harness is wired",
+      "product": "quay",
+      "category": "quay--repository",
+      "labels": [
+        "OPP",
+        "QUAY-E2E",
+        "SMOKE"
+      ],
+      "lifecycle": "informing",
+      "command": [
+        "bash",
+        "${OTE__TS__DIR}/utils/check-harness.sh",
+        "quay-repository"
+      ]
+    },
+    {
+      "name": "[sig--quay--repository] create and browse a repository",
+      "product": "quay",
+      "category": "quay--repository",
+      "labels": [
+        "OPP",
+        "QUAY-E2E"
+      ],
+      "lifecycle": "informing",
+      "skipIfEnvUnset": [
+        "QUAY_URL"
+      ],
+      "command": [
+        "bash",
+        "-c",
+        "pnpm --dir ${QUAY_WEB_DIR:-web} run test:e2e -- playwright/repository.spec.ts"
+      ]
+    },
+    {
+      "name": "[sig--quay--repository] push and list image tags",
+      "product": "quay",
+      "category": "quay--repository",
+      "labels": [
+        "OPP",
+        "QUAY-E2E"
+      ],
+      "lifecycle": "informing",
+      "skipIfEnvUnset": [
+        "QUAY_URL"
+      ],
+      "command": [
+        "bash",
+        "${OTE__TS__DIR}/utils/check-harness.sh",
+        "quay-repository"
+      ]
+    }
+  ]
+}
