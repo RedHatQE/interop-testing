@@ -17,6 +17,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -328,6 +329,27 @@ func runScenario(ctx context.Context, sc ScenarioSpec) *et.ExtensionTestResult {
 
 	cmd := exec.CommandContext(runCtx, expandedCmd[0], expandedCmd[1:]...)
 
+	var groupTermMu sync.Mutex
+	var groupTermTime time.Time
+	// recordGroupTerm remembers when the process group received SIGTERM.
+	// Cancel runs on the exec package's goroutine while the Done branch
+	// below runs here, so the shared value is guarded by a mutex.
+	recordGroupTerm := func() {
+		groupTermMu.Lock()
+		defer groupTermMu.Unlock()
+		if groupTermTime.IsZero() {
+			groupTermTime = time.Now()
+		}
+	}
+	groupTermDeadline := func() time.Time {
+		groupTermMu.Lock()
+		defer groupTermMu.Unlock()
+		if groupTermTime.IsZero() {
+			return time.Now().Add(groupCleanupGrace)
+		}
+		return groupTermTime.Add(gracefulKillDelay)
+	}
+
 	// On timeout, the default Cancel SIGKILLs the direct child immediately,
 	// before the script's TERM/EXIT traps can run. Send SIGTERM to the whole
 	// process group instead; the runCtx.Done() branch below escalates to
@@ -336,6 +358,7 @@ func runScenario(ctx context.Context, sc ScenarioSpec) *et.ExtensionTestResult {
 		if cmd.Process == nil {
 			return os.ErrProcessDone
 		}
+		recordGroupTerm()
 		if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM); err != nil && err != syscall.ESRCH {
 			return err
 		}
@@ -388,8 +411,9 @@ func runScenario(ctx context.Context, sc ScenarioSpec) *et.ExtensionTestResult {
 			// The context expired and cmd.Cancel delivered SIGTERM to the
 			// process group; the group leader has exited. A descendant can
 			// still be running its TERM cleanup, so the remaining members
-			// get a short grace window before they are reaped.
-			reapGroupAfterGrace(cmd)
+			// get whatever remains of gracefulKillDelay measured from the
+			// group TERM before they are reaped.
+			reapGroupAfterGrace(cmd, groupTermDeadline())
 			return result(sc, start, time.Now(), et.ResultFailed,
 				buf.String(), "timeout or context cancelled")
 		}
@@ -418,6 +442,7 @@ func runScenario(ctx context.Context, sc ScenarioSpec) *et.ExtensionTestResult {
 		// os/exec); repeat it in case Cancel could not deliver it, giving
 		// scripts a chance to run their TERM/EXIT traps.
 		if cmd.Process != nil {
+			recordGroupTerm()
 			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
 
 			// Wait for graceful shutdown or force kill.
@@ -427,10 +452,10 @@ func runScenario(ctx context.Context, sc ScenarioSpec) *et.ExtensionTestResult {
 				// Process exited gracefully. Completion of the group leader
 				// does not establish completion of its process group: a
 				// descendant can still be running its TERM cleanup, so the
-				// remaining members get a short grace window before they are
-				// reaped.
+				// remaining members get whatever remains of gracefulKillDelay
+				// measured from the group TERM before they are reaped.
 				timer.Stop()
-				reapGroupAfterGrace(cmd)
+				reapGroupAfterGrace(cmd, groupTermDeadline())
 			case <-timer.C:
 				// Graceful shutdown timed out; force kill the process group.
 				_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
@@ -468,15 +493,16 @@ func groupHasMembers(cmd *exec.Cmd) bool {
 	return cmd.Process != nil && syscall.Kill(-cmd.Process.Pid, 0) == nil
 }
 
-// reapGroupAfterGrace waits up to groupCleanupGrace for the remaining group
-// members to exit on their own (they received the group SIGTERM), then
-// SIGKILLs whatever is left so no orphaned oc/curl/skopeo child survives the
-// scenario.
-func reapGroupAfterGrace(cmd *exec.Cmd) {
+// reapGroupAfterGrace waits for remaining group members to exit on their
+// own after the group SIGTERM, then SIGKILLs whatever is left so no
+// orphaned oc/curl/skopeo child survives the scenario. The caller passes
+// the deadline measured from the group TERM (gracefulKillDelay), with a
+// bounded groupCleanupGrace fallback when no TERM time is available (leader
+// exited without cancellation).
+func reapGroupAfterGrace(cmd *exec.Cmd, deadline time.Time) {
 	if cmd.Process == nil {
 		return
 	}
-	deadline := time.Now().Add(groupCleanupGrace)
 	for groupHasMembers(cmd) {
 		if time.Now().After(deadline) {
 			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)

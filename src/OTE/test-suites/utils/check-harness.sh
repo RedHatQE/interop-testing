@@ -1,9 +1,8 @@
 #!/bin/bash
-# Utility: Verify the OTE test harness is wired for the named harness.
-# Probes the actual prerequisites instead of claiming readiness: the oc
-# client is in PATH, OTE__TS__DIR resolves to the test-suite assets, and the
-# cluster is reachable.  Fails with a clear message when any prerequisite is
-# missing.
+# Utility: Verify generic test harness prerequisites for the named harness.
+# Probes the actual prerequisites: the oc client is in PATH, OTE__TS__DIR
+# resolves to the test-suite assets, and the cluster is reachable. Fails
+# with a clear message when any prerequisite is missing.
 set -euxo pipefail; shopt -s inherit_errexit
 
 typeset harnessName="${1:?Harness name required (e.g. acm-policy)}"
@@ -22,12 +21,14 @@ typeset tsDir="${OTE__TS__DIR:-}"
 # A runnable suite asset, not just the directory: the scenarios exec these
 # scripts, so an empty utils tree is not a wired harness.
 typeset checkScript=''
+typeset foundScript=''
 for checkScript in "${tsDir}"/utils/check-*.sh; do
-    [[ "${checkScript}" == *"/check-harness.sh" ]] && continue
-    [[ -r "${checkScript}" ]] || continue
+    [[ "${checkScript}" == *"/check-harness.sh" ]] && { checkScript=''; continue; }
+    [[ -r "${checkScript}" ]] || { checkScript=''; continue; }
+    foundScript="${checkScript}"
     break
 done
-[[ -r "${checkScript:-}" ]] || fail "no readable check script under ${tsDir}/utils"
+[[ -r "${foundScript}" ]] || fail "no readable check script under ${tsDir}/utils"
 
 oc whoami >/dev/null 2>&1 || fail "cluster not reachable (oc whoami failed)"
 

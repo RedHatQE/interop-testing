@@ -1,6 +1,6 @@
 [
   {
-    "name": "[sig--cnv--migration] live migration completes",
+    "name": "[sig--cnv--migration] live migration harness is wired",
     "labels": {
       "CNV-E2E": {}
     },
@@ -13,7 +13,8 @@
     },
     "source": "cnv:layered-product:interop-test",
     "lifecycle": "informing",
-    "environmentSelector": {}
+    "environmentSelector": {},
+    "originalName": "[sig--cnv--migration] live migration completes"
   },
   {
     "name": "[sig--cnv--network] network harness is wired",
@@ -67,7 +68,7 @@
     "environmentSelector": {}
   },
   {
-    "name": "[sig--cnv--storage] a DataVolume imports and binds",
+    "name": "[sig--cnv--storage] DataVolume CRD is installed",
     "labels": {
       "CNV-E2E": {}
     },
@@ -80,7 +81,8 @@
     },
     "source": "cnv:layered-product:interop-test",
     "lifecycle": "informing",
-    "environmentSelector": {}
+    "environmentSelector": {},
+    "originalName": "[sig--cnv--storage] a DataVolume imports and binds"
   },
   {
     "name": "[sig--cnv--vm] CNV e2e harness is wired",

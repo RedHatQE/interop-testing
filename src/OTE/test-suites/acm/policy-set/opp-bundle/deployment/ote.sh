@@ -129,14 +129,18 @@ EOF
 # shellcheck disable=SC2317
 _propagate_junit () {
     [[ -n "${SHARED_DIR:-}" ]] || return 0
-    if [[ -s "${SHARED_DIR}/${mergedJunitFile}" ]]; then
+    if (( mergeSucceeded )) && [[ -s "${SHARED_DIR}/${mergedJunitFile}" ]]; then
         return 0
     fi
-    if [[ -s "${ARTIFACT_DIR}/${mergedJunitFile}" ]] && { (( mergeSucceeded )) || [[ ! -e "${junitFile}" ]]; }; then
+    if [[ -s "${ARTIFACT_DIR}/${mergedJunitFile}" ]] && { (( mergeSucceeded )) || { [[ -e "${junitFile}" ]] && [[ "${ARTIFACT_DIR}/${mergedJunitFile}" -nt "${junitFile}" ]]; }; }; then
         cp "${ARTIFACT_DIR}/${mergedJunitFile}" "${SHARED_DIR}/" || printf '%s\n' "WARNING: failed to copy ${ARTIFACT_DIR}/${mergedJunitFile} to ${SHARED_DIR}/" >&2
-    elif (( ! mergeSucceeded )) && [[ -e "${junitFile}" ]]; then
-        cp "${junitFile}" "${SHARED_DIR}/" || printf '%s\n' "WARNING: failed to copy ${junitFile} to ${SHARED_DIR}/" >&2
+        return 0
     fi
+    if [[ -e "${junitFile}" ]]; then
+        cp "${junitFile}" "${SHARED_DIR}/" || printf '%s\n' "WARNING: failed to copy ${junitFile} to ${SHARED_DIR}/" >&2
+        return 0
+    fi
+    printf '%s\n' "WARNING: no report from this invocation could be published to ${SHARED_DIR}/" >&2
 }
 
 # Load the ExitTrap library for JUnit XML post-processing.  The vendored,
@@ -156,12 +160,7 @@ done
 if [[ -n "${_exitTrapVendorDir}" ]]; then
     source "${_exitTrapVendorDir}/vendor/ExitTrap--PostProcessPrep.sh"
 else
-    eval "$(
-        typeset -a _fURL=()
-        type -t wget 1>/dev/null && _fURL=(wget -nv -O-) || _fURL=(curl -fsSL)
-        "${_fURL[@]}" \
-            https://raw.githubusercontent.com/RedHatQE/OpenShift-LP-QE--Tools/2420b542141e9009f29ce02551244ebc43ed7060/libs/bash/ci-operator/interop/common/ExitTrap--PostProcessPrep.sh
-    )"
+    echo 'WARNING: vendored ExitTrap--PostProcessPrep.sh not found; junit post-processing skipped' >&2
 fi
 
 # Post-process the JUnit XML for Component Readiness routing.  This runs from
@@ -410,50 +409,55 @@ if [[ "${quayFound}" == "false" ]]; then
     fi
     RecordResult "quay-registry-available" "passed" "" "$(( $(date +%s) - quayStart ))"
   else
-    if [[ "${_quayWaitErr,,}" != *"timed out"* ]]; then
-      printf '%s\n' "Warning: could not wait for QuayRegistry creation in namespace local-quay (rc=${_quayWaitRc}): ${_quayWaitErr}" >&2
-      quaySearchIncomplete=true
-    fi
-    typeset _quayFollowJson=""
-    typeset -i _quayFollowRc=0
-    typeset -i _quayFollowCount=0
-    typeset _quayFollowHandled=false
-    if [[ "${_quayWaitErr,,}" == *"timed out"* ]]; then
-      _quayFollowJson="$(oc get quayregistry -n local-quay --request-timeout=60s -o json 2>&1)" || _quayFollowRc=$?
-      if (( _quayFollowRc != 0 )); then
-        printf '%s\n' "Warning: could not query QuayRegistry in namespace local-quay after wait failure (rc=${_quayFollowRc}): ${_quayFollowJson}" >&2
-        quaySearchIncomplete=true
-      else
-        if ! _quayFollowCount="$(printf '%s' "${_quayFollowJson}" | jq '.items | length')"; then
-          printf '%s\n' "Warning: could not count QuayRegistry objects in namespace local-quay after wait failure" >&2
-          quaySearchIncomplete=true
-        elif (( _quayFollowCount > 0 )); then
-          if ! oc wait quayregistry --all -n local-quay --for condition=Available=True --timeout=10m; then
-            RecordResult "quay-registry-available" "failed" "QuayRegistry in namespace local-quay did not become Available within 10 minutes" "$(( $(date +%s) - quayStart ))"
-            oc get quayregistry -n local-quay --ignore-not-found -o yaml || true
-            oc describe quayregistry -n local-quay || true
-            exit 1
-          fi
-          RecordResult "quay-registry-available" "passed" "" "$(( $(date +%s) - quayStart ))"
-          _quayFollowHandled=true
-        fi
-      fi
-    fi
-    if [[ "${_quayFollowHandled}" == "false" ]]; then
-      if (( _quayWaitElapsed < 110 )) && (( _quayFollowRc == 0 )); then
-        if (( _quayFollowCount == 0 )); then
-          if [[ "${quaySearchIncomplete}" != "true" ]]; then
-            printf '%s\n' "Warning: could not wait for QuayRegistry creation in namespace local-quay (rc=${_quayWaitRc}): ${_quayWaitErr}" >&2
-          fi
-          quaySearchIncomplete=true
-        fi
-      fi
+    if [[ "${_quayWaitErr,,}" == *"doesn't have a resource type"* ]]; then
       printf '%s\n' "Warning: no QuayRegistry found in namespaces: ${quayNamespacesArr[*]} after waiting 2 minutes for its creation in local-quay" >&2
-      if [[ "${quaySearchIncomplete}" == "true" ]]; then
-        RecordResult "quay-registry-available" "failed" "No QuayRegistry found in namespaces: ${quayNamespacesArr[*]} (waited 2 minutes for creation in local-quay) but the search was incomplete due to one or more query failures" "$(( $(date +%s) - quayStart ))"
-        exit 1
-      else
-        RecordResult "quay-registry-available" "skipped" "No QuayRegistry found in namespaces: ${quayNamespacesArr[*]} (waited 2 minutes for creation in local-quay)" "$(( $(date +%s) - quayStart ))"
+      RecordResult "quay-registry-available" "skipped" "No QuayRegistry found in namespaces: ${quayNamespacesArr[*]} (waited 2 minutes for creation in local-quay)" "$(( $(date +%s) - quayStart ))"
+    else
+      if [[ "${_quayWaitErr,,}" != *"timed out"* ]]; then
+        printf '%s\n' "Warning: could not wait for QuayRegistry creation in namespace local-quay (rc=${_quayWaitRc}): ${_quayWaitErr}" >&2
+        quaySearchIncomplete=true
+      fi
+      typeset _quayFollowJson=""
+      typeset -i _quayFollowRc=0
+      typeset -i _quayFollowCount=0
+      typeset _quayFollowHandled=false
+      if [[ "${_quayWaitErr,,}" == *"timed out"* ]]; then
+        _quayFollowJson="$(oc get quayregistry -n local-quay --request-timeout=60s -o json 2>&1)" || _quayFollowRc=$?
+        if (( _quayFollowRc != 0 )); then
+          printf '%s\n' "Warning: could not query QuayRegistry in namespace local-quay after wait failure (rc=${_quayFollowRc}): ${_quayFollowJson}" >&2
+          quaySearchIncomplete=true
+        else
+          if ! _quayFollowCount="$(printf '%s' "${_quayFollowJson}" | jq '.items | length')"; then
+            printf '%s\n' "Warning: could not count QuayRegistry objects in namespace local-quay after wait failure" >&2
+            quaySearchIncomplete=true
+          elif (( _quayFollowCount > 0 )); then
+            if ! oc wait quayregistry --all -n local-quay --for condition=Available=True --timeout=10m; then
+              RecordResult "quay-registry-available" "failed" "QuayRegistry in namespace local-quay did not become Available within 10 minutes" "$(( $(date +%s) - quayStart ))"
+              oc get quayregistry -n local-quay --ignore-not-found -o yaml || true
+              oc describe quayregistry -n local-quay || true
+              exit 1
+            fi
+            RecordResult "quay-registry-available" "passed" "" "$(( $(date +%s) - quayStart ))"
+            _quayFollowHandled=true
+          fi
+        fi
+      fi
+      if [[ "${_quayFollowHandled}" == "false" ]]; then
+        if (( _quayWaitElapsed < 110 )) && (( _quayFollowRc == 0 )); then
+          if (( _quayFollowCount == 0 )); then
+            if [[ "${quaySearchIncomplete}" != "true" ]]; then
+              printf '%s\n' "Warning: could not wait for QuayRegistry creation in namespace local-quay (rc=${_quayWaitRc}): ${_quayWaitErr}" >&2
+            fi
+            quaySearchIncomplete=true
+          fi
+        fi
+        printf '%s\n' "Warning: no QuayRegistry found in namespaces: ${quayNamespacesArr[*]} after waiting 2 minutes for its creation in local-quay" >&2
+        if [[ "${quaySearchIncomplete}" == "true" ]]; then
+          RecordResult "quay-registry-available" "failed" "No QuayRegistry found in namespaces: ${quayNamespacesArr[*]} (waited 2 minutes for creation in local-quay) but the search was incomplete due to one or more query failures" "$(( $(date +%s) - quayStart ))"
+          exit 1
+        else
+          RecordResult "quay-registry-available" "skipped" "No QuayRegistry found in namespaces: ${quayNamespacesArr[*]} (waited 2 minutes for creation in local-quay)" "$(( $(date +%s) - quayStart ))"
+        fi
       fi
     fi
   fi
@@ -506,9 +510,10 @@ FilterSkippedPolicies () {
     for p in "${skipPoliciesArr[@]}"; do
       [[ "${line}" == */"${p}" ]] && { skip=true; break; }
     done
-    [[ "${skip}" == false ]] && printf '%s\n' "${line}"
+    if [[ "${skip}" == false ]]; then
+      printf '%s\n' "${line}" || return 1
+    fi
   done
-  true
 }
 
 if (( ${#skipPoliciesArr[@]} > 0 )); then
@@ -567,7 +572,10 @@ OcRequestTimeout () {
     timeout="${maxRequestTimeoutSeconds}"
   fi
   if (( timeout < minRequestTimeoutSeconds )); then
-    timeout="${minRequestTimeoutSeconds}"
+    timeout=$(( stepDeadline - now - reportReserveSeconds ))
+    if (( timeout < 5 )); then
+      timeout=5
+    fi
   fi
   printf '%ds' "${timeout}"
 }
@@ -676,6 +684,13 @@ FetchPolicySetsJson () {
       rc=$?
     fi
     if (( try < 3 )); then
+      typeset -i _fetchRemaining=0
+      _fetchRemaining=$(( stepDeadline - $(date +%s) - reportReserveSeconds ))
+      if (( _fetchRemaining <= 0 )); then
+        printf '[%s] ERROR: no time left in the step budget for another compliance pass\n' "$(date -u +%FT%TZ)" >&2
+        RecordResult "policies-compliant" "failed" "Compliance wait stopped after $(( ($(date +%s) - complianceStart) / 60 )) minutes: the step time budget was exhausted before the policy set stabilized${missingExpectedNote}${complianceSkipNote}" "$(( $(date +%s) - complianceStart ))"
+        exit 1
+      fi
       printf '[%s] WARNING: could not read PolicySet membership %s (attempt %d/3), retrying\n' "$(date -u +%FT%TZ)" "${phase}" "${try}" >&2
       sleep 10
     fi
@@ -766,11 +781,30 @@ MissingExpectedPolicies () {
   if [[ -z "${expectedFiltered}" ]]; then
     return 0
   fi
-  if ! LC_ALL=C comm -23 \
-    <(printf '%s\n' "${expectedFiltered}" | LC_ALL=C sort) \
-    <(printf '%s\n' "${observedRaw}" | LC_ALL=C sort) | sed '/^$/d'; then
+  typeset _mepExpectedTmp="" _mepObservedTmp=""
+  _mepExpectedTmp="$(mktemp)"
+  _mepObservedTmp="$(mktemp)"
+  set +e
+  printf '%s\n' "${expectedFiltered}" | LC_ALL=C sort > "${_mepExpectedTmp}"
+  typeset -a _mepExpectedStatus=("${PIPESTATUS[@]}")
+  printf '%s\n' "${observedRaw}" | LC_ALL=C sort > "${_mepObservedTmp}"
+  typeset -a _mepObservedStatus=("${PIPESTATUS[@]}")
+  set -e
+  if (( _mepExpectedStatus[0] != 0 || _mepExpectedStatus[1] != 0 )); then
+    printf '[%s] ERROR: failed to sort expected policy list for membership comparison (rc=%s)\n' "$(date -u +%FT%TZ)" "${_mepExpectedStatus[*]}" >&2
+    rm -f "${_mepExpectedTmp}" "${_mepObservedTmp}"
     return 2
   fi
+  if (( _mepObservedStatus[0] != 0 || _mepObservedStatus[1] != 0 )); then
+    printf '[%s] ERROR: failed to sort observed policy list for membership comparison (rc=%s)\n' "$(date -u +%FT%TZ)" "${_mepObservedStatus[*]}" >&2
+    rm -f "${_mepExpectedTmp}" "${_mepObservedTmp}"
+    return 2
+  fi
+  if ! LC_ALL=C comm -23 "${_mepExpectedTmp}" "${_mepObservedTmp}" | sed '/^$/d'; then
+    rm -f "${_mepExpectedTmp}" "${_mepObservedTmp}"
+    return 2
+  fi
+  rm -f "${_mepExpectedTmp}" "${_mepObservedTmp}"
 }
 
 typeset -i policyCount=0
@@ -941,6 +975,13 @@ while :; do
     fi
   fi
 
+  typeset -i _remainingBeforeCount=0
+  _remainingBeforeCount=$(( stepDeadline - $(date +%s) - reportReserveSeconds ))
+  if (( _remainingBeforeCount <= 0 )); then
+    printf '[%s] ERROR: no time left in the step budget for another compliance pass\n' "$(date -u +%FT%TZ)" >&2
+    RecordResult "policies-compliant" "failed" "Compliance wait stopped after $(( ($(date +%s) - complianceStart) / 60 )) minutes: the step time budget was exhausted before the policy set stabilized${missingExpectedNote}${complianceSkipNote}" "$(( $(date +%s) - complianceStart ))"
+    exit 1
+  fi
   # Count after the pass.  A failed query is not a stable count: fail the
   # row, so a broken API cannot record a pass for a policy set that was
   # never observed.
@@ -964,6 +1005,13 @@ while :; do
   if (( policyCount != prevCount )); then
     : "Policy set changed during the pass (${prevCount} -> ${policyCount} policies); re-running the compliance wait"
     continue
+  fi
+  typeset -i _remainingBeforeStable=0
+  _remainingBeforeStable=$(( stepDeadline - $(date +%s) - reportReserveSeconds ))
+  if (( _remainingBeforeStable <= 0 )); then
+    printf '[%s] ERROR: no time left in the step budget for another compliance pass\n' "$(date -u +%FT%TZ)" >&2
+    RecordResult "policies-compliant" "failed" "Compliance wait stopped after $(( ($(date +%s) - complianceStart) / 60 )) minutes: the step time budget was exhausted before the policy set stabilized${missingExpectedNote}${complianceSkipNote}" "$(( $(date +%s) - complianceStart ))"
+    exit 1
   fi
   typeset -i passStableRc=0
   ReadStablePolicySet "after the compliance pass" || passStableRc=$?

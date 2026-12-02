@@ -1,7 +1,8 @@
 {
   "scenarios": [
     {
-      "name": "[sig--acs--network] network graph renders flows",
+      "name": "[sig--acs--network] network graph harness is wired",
+      "originalName": "[sig--acs--network] network graph renders flows",
       "product": "acs",
       "category": "acs--network",
       "labels": [

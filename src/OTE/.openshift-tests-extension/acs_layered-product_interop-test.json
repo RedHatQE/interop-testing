@@ -51,7 +51,7 @@
     "environmentSelector": {}
   },
   {
-    "name": "[sig--acs--compliance] compliance scan produces results",
+    "name": "[sig--acs--compliance] compliance scan harness is wired",
     "labels": {
       "ACS-E2E": {}
     },
@@ -64,10 +64,11 @@
     },
     "source": "acs:layered-product:interop-test",
     "lifecycle": "informing",
-    "environmentSelector": {}
+    "environmentSelector": {},
+    "originalName": "[sig--acs--compliance] compliance scan produces results"
   },
   {
-    "name": "[sig--acs--network] network graph renders flows",
+    "name": "[sig--acs--network] network graph harness is wired",
     "labels": {
       "ACS-E2E": {}
     },
@@ -80,10 +81,11 @@
     },
     "source": "acs:layered-product:interop-test",
     "lifecycle": "informing",
-    "environmentSelector": {}
+    "environmentSelector": {},
+    "originalName": "[sig--acs--network] network graph renders flows"
   },
   {
-    "name": "[sig--acs--network] network policy simulation applies",
+    "name": "[sig--acs--network] network policy simulation harness is wired",
     "labels": {
       "ACS-E2E": {}
     },
@@ -96,7 +98,8 @@
     },
     "source": "acs:layered-product:interop-test",
     "lifecycle": "informing",
-    "environmentSelector": {}
+    "environmentSelector": {},
+    "originalName": "[sig--acs--network] network policy simulation applies"
   },
   {
     "name": "[sig--acs--vulnerability] ACS e2e harness is wired",

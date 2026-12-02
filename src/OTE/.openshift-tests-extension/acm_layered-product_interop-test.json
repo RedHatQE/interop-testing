@@ -259,7 +259,7 @@
     }
   },
   {
-    "name": "[sig--acm--upgrade] MultiClusterHub reports healthy after upgrade",
+    "name": "[sig--acm--upgrade] MultiClusterHub status phase is Running",
     "labels": {
       "OPP": {}
     },
@@ -274,6 +274,7 @@
     "lifecycle": "informing",
     "environmentSelector": {
       "include": "platform==\"aws\""
-    }
+    },
+    "originalName": "[sig--acm--upgrade] MultiClusterHub reports healthy after upgrade"
   }
 ]

@@ -6,7 +6,7 @@ Reusable test utility scripts referenced by scenario JSON files via `${OTE__TS__
 
 | Script | Purpose | Usage Example |
 |--------|---------|---------------|
-| `check-harness.sh` | Verify test harness is wired correctly | `check-harness.sh acm-policy` |
+| `check-harness.sh` | Verify generic prerequisites (oc present, cluster reachable, suite assets present) | `check-harness.sh acm-policy` |
 | `check-crd-exists.sh` | Verify a CRD is installed | `check-crd-exists.sh policysets.policy.open-cluster-management.io` |
 | `check-resource-status.sh` | Check K8s resource status phase | `check-resource-status.sh pods Running default` |
 | `check-resource-field.sh` | Check a K8s resource field equals a value | `check-resource-field.sh cephcluster "{.status.ceph.health}" HEALTH_OK openshift-storage` |

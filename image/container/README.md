@@ -54,6 +54,7 @@ images:
 The binary is extracted and used in test steps:
 
 ```bash
+mkdir -p /usr/local/share/ote/test-suites
 oc image extract "${OTE_INTEROP_IMAGE}" \
   --path /home/ote/bin/ote--interop:/usr/local/bin/ \
   --path /home/ote/test-suites/:/usr/local/share/ote/test-suites/ \

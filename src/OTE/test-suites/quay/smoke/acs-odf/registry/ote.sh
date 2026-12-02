@@ -456,7 +456,7 @@ print(json.dumps({
             # The initialize call may report already initialized; the
             # pending password may have been accepted by an earlier run
             # whose token write failed. Verify the password works.
-            if grep -qi "already initialized" <<< "${initResult}" || grep -qi "already initialized" <<< "${initRaw}" || [[ "${initHttp}" == "400" && "${initResult}" == *"already"* ]]; then
+            if grep -qi "already initialized" <<< "${initResult}" || grep -qi "already initialized" <<< "${initRaw}" || grep -qi "Cannot initialize user in a non-empty database" <<< "${initResult}" || grep -qi "Cannot initialize user in a non-empty database" <<< "${initRaw}" || [[ "${initHttp}" == "400" && "${initResult}" == *"already"* ]] || [[ "${initHttp}" == "400" && "${initResult}" == *"non-empty database"* ]]; then
                 typeset _verifyCookie="${_scratchDir}/quay-verify-cookies.txt"
                 typeset _verifyCsrf=''
                 typeset _verifyOk=false
@@ -1457,7 +1457,20 @@ print(json.dumps(payload))
 }
 
 function RequestAcsScan () {
-    typeset acsHost="${1}" imageName="${2}"
+    typeset acsHost="${1}" imageName="${2}" reqTimeout="${3:-60}"
+    if ! [[ "${reqTimeout}" =~ ^[0-9]+$ ]]; then
+        reqTimeout=60
+    fi
+    if (( reqTimeout <= 0 )); then
+        echo "WARNING: ACS scan request skipped: no time remains in the polling phase" >&2
+        return 1
+    fi
+    if (( reqTimeout < 5 )); then
+        reqTimeout=5
+    fi
+    if (( reqTimeout > 60 )); then
+        reqTimeout=60
+    fi
     # Runs in a subshell with xtrace disabled; the ACS admin password is
     # read from the ephemeral file into a process-substitution curl
     # config (never in a trace or in argv).
@@ -1471,7 +1484,7 @@ print(json.dumps(payload))
 
       typeset scanCode=""
       scanCode=$(curl -s "${acsTlsOpts[@]}" -o /dev/null -w '%{http_code}' \
-          --connect-timeout 15 --max-time 60 \
+          --connect-timeout 15 --max-time "${reqTimeout}" \
           -X POST "https://${acsHost}/v1/images/scan" \
           --config <(printf 'user = "admin:%s"\n' "$(cat "${acsPassFile}")") \
           -H "Content-Type: application/json" \
@@ -1589,12 +1602,6 @@ function RunAcsScan () {
         RecordResult "${testName}" "failed" "Failed to register Quay in ACS" "${elapsed}"
         return 1
     fi
-    if ! RequestAcsScan "${acsHost}" "${scanTarget}"; then
-        elapsed=$(( $(date +%s) - start ))
-        RecordResult "${testName}" "failed" "ACS scan request failed" "${elapsed}"
-        return 1
-    fi
-
     typeset -i attempts=0 maxAttempts=40 retryInterval=15
     typeset -i waitMinutes=$(( maxAttempts * retryInterval / 60 ))
     # One wall-clock deadline for the whole polling phase: the attempts and
@@ -1602,6 +1609,20 @@ function RunAcsScan () {
     # (30s each) and the rescan requests (60s each) can add far more, so the
     # phase is stopped at the deadline and the elapsed time is recorded.
     typeset -i acsPollDeadline=$(( $(date +%s) + maxAttempts * retryInterval ))
+    typeset -i acsScanRequestedAt=0
+    acsScanRequestedAt=$(date +%s)
+    typeset -i _initialRemaining=$(( acsPollDeadline - $(date +%s) ))
+    typeset -i _initialReqTimeout=60
+    (( _initialRemaining < _initialReqTimeout )) && _initialReqTimeout="${_initialRemaining}"
+    if ! RequestAcsScan "${acsHost}" "${scanTarget}" "${_initialReqTimeout}"; then
+        typeset -i _postReqRemaining=$(( acsPollDeadline - $(date +%s) ))
+        if (( _postReqRemaining <= 0 )) || (( attempts >= maxAttempts )); then
+            elapsed=$(( $(date +%s) - start ))
+            RecordResult "${testName}" "failed" "ACS scan request failed" "${elapsed}"
+            return 1
+        fi
+        echo "WARNING: initial ACS scan request failed; proceeding to polling loop, a later rescan will retry the request" >&2
+    fi
     typeset -i answeredAttempts=0
     typeset lastQueryError=''
 
@@ -1674,11 +1695,26 @@ sys.exit(0 if matched else 1)
             fi
         fi
 
-        if (( attempts % 4 == 3 )) && (( $(date +%s) < acsPollDeadline )); then
-            RequestAcsScan "${acsHost}" "${scanTarget}" || true
+        if (( attempts % 4 == 3 )); then
+            typeset -i _rescanRemaining=$(( acsPollDeadline - $(date +%s) ))
+            typeset -i _nextAttempt=$(( attempts + 1 ))
+            if (( _nextAttempt < maxAttempts )) && (( _rescanRemaining > 0 )); then
+                typeset -i _rescanTimeout=60
+                (( _rescanRemaining < _rescanTimeout )) && _rescanTimeout="${_rescanRemaining}"
+                RequestAcsScan "${acsHost}" "${scanTarget}" "${_rescanTimeout}" || true
+                acsScanRequestedAt=$(date +%s)
+            else
+                : "ACS polling phase budget exhausted or attempt limit reached; skipping final rescan"
+                break
+            fi
         fi
 
         attempts=$((attempts + 1))
+        typeset -i _sleepCheckRemaining=$(( acsPollDeadline - $(date +%s) ))
+        if (( attempts >= maxAttempts )) || (( _sleepCheckRemaining <= 0 )); then
+            : "ACS polling phase deadline reached or attempt budget exhausted; skipping sleep"
+            break
+        fi
         typeset -i sleepRemaining=$(( acsPollDeadline - $(date +%s) ))
         if (( sleepRemaining <= 0 )); then
             : "ACS polling phase deadline reached"

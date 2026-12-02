@@ -440,6 +440,65 @@ sys.stdout.write('\n'.join(sorted(digests)))
         fi
     fi
 
+    # Verify build to deployment correspondence: the rollout can pass for
+    # the previous build while the selected build completes, so the running
+    # digest must equal the selected build output digest. On mismatch, wait
+    # briefly for the deployment to roll to the selected digest.
+    if [[ -n "${latestBuildName:-}" && -n "${deployedImageDigest}" ]]; then
+        typeset selectedBuildDigest=""
+        selectedBuildDigest="$(oc get build "${latestBuildName}" -n e2e-opp -o jsonpath='{.status.output.to.imageDigest}' || echo "")"
+        if [[ -z "${selectedBuildDigest}" ]]; then
+            selectedBuildDigest="$(oc get build "${latestBuildName}" -n e2e-opp -o jsonpath='{.status.output.imageDigest}' || echo "")"
+        fi
+        if [[ "${selectedBuildDigest}" == *"sha256:"* && "${selectedBuildDigest}" != sha256:* ]]; then
+            selectedBuildDigest="$(printf '%s' "${selectedBuildDigest}" | grep -o 'sha256:[0-9a-f]\{64\}' || echo "${selectedBuildDigest}")"
+        fi
+        if [[ -n "${selectedBuildDigest}" && "${deployedImageDigest}" != "${selectedBuildDigest}" ]]; then
+            : "Selected build ${latestBuildName} output digest ${selectedBuildDigest} does not match running digest ${deployedImageDigest}; waiting for deployment to roll to selected build"
+            typeset -i buildToDeployWaitSeconds=120
+            typeset -i buildToDeployDeadline=$(( $(date +%s) + buildToDeployWaitSeconds ))
+            while (( $(date +%s) < buildToDeployDeadline )); do
+                sleep 5
+                typeset retryDigestList=""
+                retryDigestList="$(oc get pods -n e2e-opp -l "${podSelector}" -o json | python3 -c "
+import json, re, sys
+application = sys.argv[1] if len(sys.argv) > 1 else ''
+try:
+    items = (json.load(sys.stdin).get('items') or [])
+except Exception:
+    sys.exit(1)
+digests = set()
+for pod in items:
+    if (pod.get('metadata') or {}).get('deletionTimestamp'):
+        continue
+    status = pod.get('status') or {}
+    if status.get('phase') != 'Running':
+        continue
+    for containerStatus in status.get('containerStatuses') or []:
+        if application and containerStatus.get('name') != application:
+            continue
+        match = re.search(r'sha256:[0-9a-f]{64}', containerStatus.get('imageID') or '')
+        if match:
+            digests.add(match.group(0))
+sys.stdout.write('\n'.join(sorted(digests)))
+" "${appContainer}")" || retryDigestList=""
+                typeset -i retryDigestCount=0
+                retryDigestCount=$(printf '%s\n' "${retryDigestList}" | sed '/^$/d' | wc -l)
+                if (( retryDigestCount == 1 )); then
+                    deployedImageDigest="${retryDigestList}"
+                    if [[ "${deployedImageDigest}" == "${selectedBuildDigest}" ]]; then
+                        break
+                    fi
+                fi
+            done
+            if [[ "${deployedImageDigest}" != "${selectedBuildDigest}" ]]; then
+                case1FailureMsg="Deployment e2e-opp/httpd-example still runs digest ${deployedImageDigest} but selected build ${latestBuildName} output digest is ${selectedBuildDigest}; the deployment did not roll to the selected build within ${buildToDeployWaitSeconds}s"
+                printf '%s\n' "ERROR: ${case1FailureMsg}" >&2
+                return 1
+            fi
+        fi
+    fi
+
     # Collect final status
     oc get build,po,deployment -n e2e-opp || true
     oc get is -n e2e-opp httpd-example -o yaml --ignore-not-found | awk '/status:/{n=6} n>0{print; n--}'

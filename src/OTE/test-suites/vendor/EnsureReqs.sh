@@ -75,8 +75,8 @@ function EnsureReqs () {
                             return 1
                         fi
                     } &&
-                    chmod a+x "${binDir}/${toolName}"
-                    "${binDir}/${toolName}" --version
+                    chmod a+x "${binDir}/${toolName}" &&
+                    "${binDir}/${toolName}" --version || return 1
                 }
                 ;;
               (uv)
