@@ -29,8 +29,8 @@
       ],
       "command": [
         "bash",
-        "-c",
-        "oc get managedclusters -o name"
+        "${OTE__TS__DIR}/utils/check-resource-exists.sh",
+        "managedclusters -o name"
       ]
     }
   ]

@@ -24,7 +24,7 @@ docker run --rm ote-interop:latest list tests --output names
 docker run --rm \
   -v ~/.kube/config:/tmp/kubeconfig:ro \
   -e KUBECONFIG=/tmp/kubeconfig \
-  ote-interop:latest run-suite acm/smoke
+  ote-interop:latest run-suite preset//acm//opp
 ```
 
 ### Image Contents

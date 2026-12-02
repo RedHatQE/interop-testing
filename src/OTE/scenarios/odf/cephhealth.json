@@ -28,8 +28,10 @@
       ],
       "command": [
         "bash",
-        "-c",
-        "oc get cephcluster -n openshift-storage -o jsonpath='{.items[*].status.ceph.health}' | grep -q HEALTH_OK"
+        "${OTE__TS__DIR}/utils/check-resource-status.sh",
+        "cephcluster",
+        "ocs-storagecluster-cephcluster",
+        "openshift-storage"
       ]
     }
   ]

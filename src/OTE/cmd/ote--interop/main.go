@@ -49,13 +49,13 @@ var products = []product{
 			{
 				name: "policy--smoke",
 				qualifiers: []string{
-					`(tags["category"] == "acm--policy") && labels.exists(l, (l == "TestType/Smoke"))`,
+					`(tags["category"] == "acm--policy") && labels.exists(l, (l == "SMOKE"))`,
 				},
 			},
 			{
 				name: "opp",
 				qualifiers: []string{
-					`labels.exists(l, (l == "RunEnv/OPP"))`,
+					`labels.exists(l, (l == "OPP"))`,
 				},
 			},
 		},
@@ -67,7 +67,7 @@ var products = []product{
 			{
 				name: "opp",
 				qualifiers: []string{
-					`labels.exists(l, (l == "RunEnv/OPP"))`,
+					`labels.exists(l, (l == "OPP"))`,
 				},
 			},
 		},
@@ -144,7 +144,8 @@ func main() {
 				}
 			}
 			// Label: label//<labelStrings>
-			for _, lbl := range spec.Labels {
+			// spec.Labels is a sets.Set[string] (map[string]struct{}), so range over keys only
+			for lbl := range spec.Labels {
 				sName := fmt.Sprintf("label//%s", lbl)
 				if !seenSuites[sName] {
 					seenSuites[sName] = true

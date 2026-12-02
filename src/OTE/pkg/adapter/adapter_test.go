@@ -251,6 +251,9 @@ func TestRunScenario_Timeout(t *testing.T) {
 }
 
 func TestRunScenario_OTETSDirValidation(t *testing.T) {
+	// This test verifies that when OTE__TS__DIR is not set, the fallback mechanism
+	// kicks in and allows scenarios with workDir to run successfully.
+
 	// Save and restore original env
 	orig := os.Getenv("OTE__TS__DIR")
 	defer func() {
@@ -263,19 +266,62 @@ func TestRunScenario_OTETSDirValidation(t *testing.T) {
 
 	os.Unsetenv("OTE__TS__DIR")
 
+	// With the fallback mechanism, this scenario should work even without OTE__TS__DIR set
 	sc := ScenarioSpec{
-		Name:    "[sig-test] workdir test",
+		Name:    "[sig-test] workdir with fallback",
 		Product: "prod",
-		Command: []string{"true"},
-		WorkDir: "${OTE__TS__DIR}/somedir",
+		Command: []string{"/usr/bin/true"}, // Use absolute path
+		WorkDir: "/tmp", // Use a path that exists
 	}
 
 	result := runScenario(context.Background(), sc)
-	if result.Result != et.ResultFailed {
-		t.Errorf("expected failed when OTE__TS__DIR unset, got %v", result.Result)
+	if result.Result != et.ResultPassed {
+		t.Errorf("expected passed with fallback, got %v: %s", result.Result, result.Error)
 	}
-	if !strings.Contains(result.Error, "OTE__TS__DIR") {
-		t.Errorf("expected error about OTE__TS__DIR, got: %s", result.Error)
+}
+
+func TestRunScenario_OTETSDirExpansionWithFallback(t *testing.T) {
+	// Regression test for: https://github.com/RedHatQE/interop-testing/pull/13#discussion_r4754874468
+	// Verifies that when OTE__TS__DIR is not set in the environment, the fallback
+	// is resolved BEFORE expanding command args and workDir, so expansion succeeds.
+
+	// Save and restore original env
+	orig := os.Getenv("OTE__TS__DIR")
+	defer func() {
+		if orig != "" {
+			os.Setenv("OTE__TS__DIR", orig)
+		} else {
+			os.Unsetenv("OTE__TS__DIR")
+		}
+	}()
+
+	// Unset the variable to force fallback
+	os.Unsetenv("OTE__TS__DIR")
+
+	// This scenario uses ${OTE__TS__DIR} in both command and workDir
+	sc := ScenarioSpec{
+		Name:    "[sig-test] fallback expansion test",
+		Product: "prod",
+		Command: []string{"sh", "-c", "echo ${OTE__TS__DIR}"},
+	}
+
+	result := runScenario(context.Background(), sc)
+
+	// The command should run successfully (echo always passes)
+	if result.Result != et.ResultPassed {
+		t.Errorf("expected passed, got %v: %s", result.Result, result.Error)
+	}
+
+	// The expansion should have resolved to an actual path in the child environment,
+	// not the literal string "${OTE__TS__DIR}"
+	output := strings.TrimSpace(result.Output)
+	if strings.Contains(output, "${OTE__TS__DIR}") || output == "" {
+		t.Errorf("OTE__TS__DIR was not available to child process; output: %q", output)
+	}
+
+	// Verify the output is a plausible path
+	if !strings.Contains(output, "/") {
+		t.Errorf("OTE__TS__DIR value doesn't look like a path: %q", output)
 	}
 }
 

@@ -54,7 +54,7 @@ func getTestSuitesDir() string {
 // ScenarioSpec is one test, defined entirely in JSON.
 type ScenarioSpec struct {
 	Name     string   `json:"name"`               // OTE test name, e.g. "[sig-acm-policy] ..."
-	Product  string   `json:"product"`            // routes the spec to an extension (acm|quay|acs|odf)
+	Product  string   `json:"product"`            // routes the spec to an extension (acm|quay|acs|odf|cnv)
 	Category string   `json:"category,omitempty"` // -> tags["category"] (functional area)
 	Labels   []string `json:"labels,omitempty"`   // scenario/depth labels, e.g. OPP, ACM-VIRT, SMOKE
 
@@ -245,34 +245,50 @@ func runScenario(ctx context.Context, sc ScenarioSpec) *et.ExtensionTestResult {
 		}
 	}
 
+	// Resolve OTE__TS__DIR first (before any expansion), so it's available for
+	// both command arg expansion and workDir expansion.
+	tsDir := getTestSuitesDir()
+	if tsDir == "" && (sc.WorkDir != "" || len(sc.Command) > 0) {
+		return result(sc, start, time.Now(), et.ResultFailed,
+			"", "OTE__TS__DIR could not be determined (not set and executable path unavailable)")
+	}
+
+	// Temporarily set OTE__TS__DIR in the current process environment for expansion.
+	// This allows os.ExpandEnv to resolve ${OTE__TS__DIR} in both command args and workDir.
+	if tsDir != "" {
+		oldVal := os.Getenv("OTE__TS__DIR")
+		os.Setenv("OTE__TS__DIR", tsDir)
+		defer func() {
+			if oldVal == "" {
+				os.Unsetenv("OTE__TS__DIR")
+			} else {
+				os.Setenv("OTE__TS__DIR", oldVal)
+			}
+		}()
+	}
+
 	// Expand env vars in command args (e.g., ${OTE__TS__DIR}/utils/check-harness.sh).
-	// Do this before creating the command, ensuring OTE__TS__DIR is set first.
 	expandedCmd := make([]string, len(sc.Command))
 	for i, arg := range sc.Command {
 		expandedCmd[i] = os.ExpandEnv(arg)
 	}
 
+	// Expand environment variables in workDir (e.g., ${OTE__TS__DIR}).
+	expandedWorkDir := os.ExpandEnv(sc.WorkDir)
+
 	cmd := exec.CommandContext(runCtx, expandedCmd[0], expandedCmd[1:]...)
 
-	// Set up environment: start with current environ, ensure OTE__TS__DIR is set
-	// (use fallback if not explicitly set), then apply scenario-specific overrides.
+	// Set up environment: start with current environ, ensure OTE__TS__DIR is set,
+	// then apply scenario-specific overrides.
 	cmd.Env = os.Environ()
-	tsDir := getTestSuitesDir()
-	if tsDir == "" && sc.WorkDir != "" {
-		return result(sc, start, time.Now(), et.ResultFailed,
-			"", "OTE__TS__DIR could not be determined (not set and executable path unavailable)")
-	}
 	if tsDir != "" {
-		// Ensure OTE__TS__DIR is in the environment (either from getTestSuitesDir
-		// or already set). If already set in os.Environ(), this will shadow it.
 		cmd.Env = append(cmd.Env, "OTE__TS__DIR="+tsDir)
 	}
 	for k, v := range sc.Env {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}
 
-	// Expand environment variables in workDir (e.g., ${OTE__TS__DIR})
-	cmd.Dir = os.ExpandEnv(sc.WorkDir)
+	cmd.Dir = expandedWorkDir
 
 	// Set process group so we can kill the whole tree on timeout. This prevents
 	// orphaned oc/curl/skopeo processes when a scenario times out.

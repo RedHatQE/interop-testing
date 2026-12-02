@@ -29,9 +29,13 @@
         "QUAY_URL"
       ],
       "command": [
-        "bash",
-        "-c",
-        "pnpm --dir ${QUAY_WEB_DIR:-web} run test:e2e -- playwright/repository.spec.ts"
+        "pnpm",
+        "--dir",
+        "${QUAY_WEB_DIR:-web}",
+        "run",
+        "test:e2e",
+        "--",
+        "playwright/repository.spec.ts"
       ]
     },
     {

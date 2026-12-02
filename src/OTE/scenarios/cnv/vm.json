@@ -28,8 +28,10 @@
       ],
       "command": [
         "bash",
-        "-c",
-        "oc get kubevirt -A -o jsonpath='{.items[*].status.phase}' | grep -q Deployed"
+        "${OTE__TS__DIR}/utils/check-resource-status.sh",
+        "kubevirt",
+        "kubevirt-hyperconverged",
+        "openshift-cnv"
       ]
     }
   ]

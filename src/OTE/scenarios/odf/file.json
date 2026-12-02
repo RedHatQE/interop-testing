@@ -13,8 +13,8 @@
       ],
       "command": [
         "bash",
-        "-c",
-        "oc get sc ocs-storagecluster-cephfs"
+        "${OTE__TS__DIR}/utils/check-resource-exists.sh",
+        "sc ocs-storagecluster-cephfs"
       ]
     },
     {

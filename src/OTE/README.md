@@ -37,7 +37,7 @@ test code — products are *data*.
 ## Architecture
 
 ```
-scenarios/<product>/scenarios.json   (data: the test catalogs, embedded)
+scenarios/<product>/<area>.json   (data: the test catalogs, embedded)
             │
             │  //go:embed  (scenarios/embed.go  ->  ScenarioFS)
             ▼
@@ -80,18 +80,24 @@ src/OTE/                                  # PROJECT ROOT (go.mod here)
 │       └── adapter.go                    # generic exec adapter (ScenarioSpec -> OTE spec)
 └── scenarios/
     ├── embed.go                      # //go:embed acm acs cnv odf quay
-    ├── acm/scenarios.json
-    ├── quay/scenarios.json
-    ├── acs/scenarios.json
-    ├── odf/scenarios.json
-    └── cnv/scenarios.json
+    ├── acm/
+    │   ├── e2e.json
+    │   ├── gre.json
+    │   ├── lifecycle.json
+    │   ├── policy.json
+    │   ├── policy-set.json
+    │   └── upgrade.json
+    ├── quay/
+    ├── acs/
+    ├── odf/
+    └── cnv/
 ```
 
 | Path                                 | Purpose                                                                                                                    |
 |--------------------------------------|----------------------------------------------------------------------------------------------------------------------------| 
 | `cmd/ote--interop/main.go`           | Declares each product's **component identity** and **suites**; wires specs from the adapter. The only per‑product Go left. |
 | `pkg/adapter/adapter.go`             | Product‑agnostic: parse JSON → `ExtensionTestSpec`, exec subprocess, map results.                                          |
-| `scenarios/<product>/scenarios.json` | That product's test catalog.                                                                                               |
+| `scenarios/<product>/<area>.json` | That product's test catalog, split by functional area.                                                                 |
 | `scenarios/embed.go`                 | Embeds the whole scenario tree into the binary.                                                                            |
 
 ---
@@ -118,7 +124,7 @@ component; the others require `--component`.
 
 ## Scenario JSON schema
 
-Each `scenarios/<product>/scenarios.json` is:
+Each `scenarios/<product>/<area>.json` is:
 
 ```json
 { "scenarios": [ { /* ScenarioSpec */ }, ... ] }
@@ -144,7 +150,7 @@ Example (`acm/scenarios.json`):
 
 ```json
 {
-  "name": "[sig-acm-upgrade] ACM subscription targets an upgrade channel",
+  "name": "[sig--acm--upgrade] ACM subscription targets an upgrade channel",
   "product": "acm",
   "category": "acm--upgrade",
   "labels": ["OPP"],
@@ -218,15 +224,15 @@ Qualifiers below omit the auto‑added `source == "<component-id>"` guard.
 
 Suites are **dynamically generated** at runtime from scenario metadata. Here are examples from the ACM component (`acm:layered-product:interop-test`):
 
-| Suite Type | Example Suite Name                   | Qualifier                                                                        |
-|------------|--------------------------------------|----------------------------------------------------------------------------------|
-| **Preset** | `preset//acm//opp`                   | `labels.exists(l, (l == "RunEnv/OPP"))`                                          |
-| **Preset** | `preset//acm//policy--smoke`         | `(tags["category"] == "acm--policy") && labels.exists(l, (l == "TestType/Smoke"))` |
-| **Tag**    | `tag//acm//category//acm--upgrade`   | `tags["category"] == "acm--upgrade"`                                             |
-| **Tag**    | `tag//acm//category//acm--policy`    | `tags["category"] == "acm--policy"`                                              |
-| **Tag**    | `tag//acm//TestGroup//policy-set/opp-bundle/deployment` | `tags["TestGroup"] == "policy-set/opp-bundle/deployment"`                      |
-| **Label**  | `label//RunEnv/OPP`                  | `labels.exists(l, (l == "RunEnv/OPP"))`                                          |
-| **Label**  | `label//TestType/Smoke`              | `labels.exists(l, (l == "TestType/Smoke"))`                                      |
+| Suite Type | Example Suite Name                                      | Qualifier                                                                        |
+|------------|---------------------------------------------------------|----------------------------------------------------------------------------------|
+| **Preset** | `preset//acm//opp`                                      | `labels.exists(l, (l == "OPP"))`                                                 |
+| **Preset** | `preset//acm//policy--smoke`                            | `(tags["category"] == "acm--policy") && labels.exists(l, (l == "SMOKE"))`        |
+| **Tag**    | `tag//acm//category//acm--upgrade`                      | `tags["category"] == "acm--upgrade"`                                             |
+| **Tag**    | `tag//acm//category//acm--policy`                       | `tags["category"] == "acm--policy"`                                              |
+| **Tag**    | `tag//acm//TestGroup//policy-set/opp-bundle/deployment` | `tags["TestGroup"] == "policy-set/opp-bundle/deployment"`                        |
+| **Label**  | `label//OPP`                                            | `labels.exists(l, (l == "OPP"))`                                                 |
+| **Label**  | `label//SMOKE`                                          | `labels.exists(l, (l == "SMOKE"))`                                               |
 
 **To see all suites for a component:**
 ```bash
@@ -292,7 +298,7 @@ The binary speaks the standard OTE verbs: `info`, `list`, `run-suite`,
 ./ote--interop run-suite cnv/smoke --component cnv:layered-product:interop-test
 
 # run a single test by exact name
-./ote--interop run-test "[sig-acm-gre] ACM GRE harness is wired"
+./ote--interop run-test "[sig--acm--gre] ACM GRE harness is wired"
 ```
 
 **Everything but `list components` operates on one component**, defaulting to the
@@ -323,7 +329,7 @@ run them:
 
 ### Add a test to an existing product
 
-1. Add a `ScenarioSpec` object to `scenarios/<product>/scenarios.json`.
+1. Add a `ScenarioSpec` object to `scenarios/<product>/<area>.json`.
 2. `make build`.
 
 That's it — no Go changes if it reuses existing categories/labels/suites.
@@ -407,7 +413,7 @@ make build                                   # build ./ote--interop
 
 | Thing | Where |
 |-------|-------|
-| A product's tests | `scenarios/<product>/scenarios.json` |
+| A product's tests | `scenarios/<product>/<area>.json` |
 | A product's component + suites | `cmd/ote--interop/main.go` |
 | The exec adapter | `pkg/adapter/adapter.go` |
 | Scenario embedding | `scenarios/embed.go` |

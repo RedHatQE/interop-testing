@@ -34,8 +34,8 @@
       ],
       "command": [
         "bash",
-        "-c",
-        "oc get subscription -n ${ACM_SUBSCRIPTION_NAMESPACE:-open-cluster-management} advanced-cluster-management -o jsonpath='{.spec.channel}'"
+        "${OTE__TS__DIR}/utils/check-resource-exists.sh",
+        "subscription -n ${ACM_SUBSCRIPTION_NAMESPACE:-open-cluster-management} advanced-cluster-management -o jsonpath='{.spec.channel}'"
       ]
     },
     {

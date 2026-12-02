@@ -28,8 +28,8 @@
       ],
       "command": [
         "bash",
-        "-c",
-        "oc get sc ocs-storagecluster-ceph-rbd"
+        "${OTE__TS__DIR}/utils/check-resource-exists.sh",
+        "sc ocs-storagecluster-ceph-rbd"
       ]
     }
   ]

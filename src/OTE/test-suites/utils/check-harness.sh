@@ -1,8 +1,10 @@
-#!/usr/bin/env bash
+#!/bin/bash
 # Utility: Check if a test harness is wired (placeholder for framework verification)
-set -euo pipefail
+set -euxo pipefail; shopt -s inherit_errexit
 
-HARNESS_NAME="${1:-unknown}"
+typeset harnessName="${1:-unknown}"
 
-echo "✓ ${HARNESS_NAME} harness is wired and ready"
+: "✓ ${harnessName} harness is wired and ready"
 exit 0
+
+true

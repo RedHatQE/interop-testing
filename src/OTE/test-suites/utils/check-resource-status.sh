@@ -1,15 +1,17 @@
-#!/usr/bin/env bash
+#!/bin/bash
 # Utility: Check if a Kubernetes resource has expected status
-set -euo pipefail
+set -euxo pipefail; shopt -s inherit_errexit
 
-RESOURCE_TYPE="${1:?Resource type required (e.g., multiclusterhub)}"
-EXPECTED_STATUS="${2:?Expected status required (e.g., Running)}"
-NAMESPACE="${3:--A}"  # Default to all namespaces
+typeset resourceType="${1:?Resource type required (e.g., multiclusterhub)}"
+typeset expectedStatus="${2:?Expected status required (e.g., Running)}"
+typeset namespace="${3:--A}"  # Default to all namespaces
 
-if [[ "$NAMESPACE" == "-A" ]]; then
-  oc get "$RESOURCE_TYPE" -A -o jsonpath='{.items[*].status.phase}' | grep -q "$EXPECTED_STATUS"
+if [[ "${namespace}" == "-A" ]]; then
+  oc get "${resourceType}" -A -o jsonpath='{.items[*].status.phase}' | grep -q "${expectedStatus}"
 else
-  oc get "$RESOURCE_TYPE" -n "$NAMESPACE" -o jsonpath='{.items[*].status.phase}' | grep -q "$EXPECTED_STATUS"
+  oc get "${resourceType}" -n "${namespace}" -o jsonpath='{.items[*].status.phase}' | grep -q "${expectedStatus}"
 fi
 
-echo "✓ $RESOURCE_TYPE has status: $EXPECTED_STATUS"
+: "✓ ${resourceType} has status: ${expectedStatus}"
+
+true

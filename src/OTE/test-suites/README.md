@@ -8,11 +8,12 @@ Each test is a **leaf directory** containing an `ote.sh` script:
 
 ```
 test-suites/
-├── OWNERS                 ← single root OWNERS file (Prow governance)
 ├── utils/                 ← reusable utility scripts
 │   ├── check-harness.sh
 │   ├── check-resource-status.sh
 │   ├── check-crd-exists.sh
+│   ├── check-resource-exists.sh
+│   ├── check-csv-exists.sh
 │   └── README.md
 ├── acm/
 │   └── policy-set/
