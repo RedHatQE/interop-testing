@@ -32,7 +32,8 @@
         "cephcluster",
         "{.status.ceph.health}",
         "HEALTH_OK",
-        "openshift-storage"
+        "openshift-storage",
+        "ocs-storagecluster-cephcluster"
       ]
     }
   ]

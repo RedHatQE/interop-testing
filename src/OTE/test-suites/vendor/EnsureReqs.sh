@@ -57,9 +57,24 @@ function EnsureReqs () {
                     "${_fURL[@]}" "${binDir}/${toolName}" \
                         "https://github.com/mikefarah/${toolName}/releases/download/v4.44.3/${toolName}_$(
                             uname -s | tr '[:upper:]' '[:lower:]'
-                        )_$(
+                        )_$( 
                             uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/'
                         )" &&
+                    {
+                        typeset expectedSha=""
+                        case "$(uname -s)-$(uname -m)" in
+                            Linux-x86_64) expectedSha="a2c097180dd884a8d50c956ee16a9cec070f30a7947cf4ebf87d5f36213e9ed7" ;;
+                            Linux-aarch64) expectedSha="0e7e1524f68d91b3ff9b089872d185940ab0fa020a5a9052046ef10547023156" ;;
+                            *) echo "unsupported platform for yq checksum verification: $(uname -s) $(uname -m)" >&2; rm -f "${binDir}/${toolName}"; return 1 ;;
+                        esac
+                        typeset actualSha=""
+                        actualSha="$(sha256sum "${binDir}/${toolName}" | awk '{print $1}')"
+                        if [[ "${actualSha}" != "${expectedSha}" ]]; then
+                            echo "checksum mismatch for yq: expected ${expectedSha}, got ${actualSha}" >&2
+                            rm -f "${binDir}/${toolName}"
+                            return 1
+                        fi
+                    } &&
                     chmod a+x "${binDir}/${toolName}"
                     "${binDir}/${toolName}" --version
                 }

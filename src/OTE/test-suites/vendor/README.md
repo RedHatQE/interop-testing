@@ -22,6 +22,7 @@ The vendored files carry these local modifications, and no others:
 - `EnsureReqs.sh` downloads the pinned `yq` release (`v4.44.3`) instead of
   whatever `latest` points at, and validates the flavor and major version of
   an existing `yq` (mikefarah v4 syntax is required by the JUnit merge).
+- `EnsureReqs.sh` verifies the sha256 checksum of the pinned `yq` binary for linux x86_64 and aarch64 before use.
 - `ExitTrap--PostProcessPrep.sh` carries a sourcing note in its header (the
   usage example describes the vendored disk-sourcing pattern, not the
   upstream remote-fetch eval), its original-XML archive step is best effort

@@ -1,7 +1,8 @@
 {
   "scenarios": [
     {
-      "name": "[sig--cnv--migration] live migration completes",
+      "name": "[sig--cnv--migration] live migration harness is wired",
+      "originalName": "[sig--cnv--migration] live migration completes",
       "product": "cnv",
       "category": "cnv--migration",
       "labels": [

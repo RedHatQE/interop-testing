@@ -7,11 +7,26 @@
 set -euxo pipefail; shopt -s inherit_errexit
 
 typeset resourceType="${1:?Resource type required (e.g., cephcluster)}"
-typeset fieldPath="${2:?Field JSONPath required (e.g., {.status.ceph.health})}"
+typeset fieldPath="${2:?Field JSONPath required, e.g., .status.ceph.health}"
 typeset expected="${3:?Expected value required (e.g., HEALTH_OK)}"
 typeset namespace="${4:--A}"  # Default to all namespaces
+typeset resourceName="${5:-}"
 
 typeset values=""
+if [[ -n "${resourceName}" ]]; then
+    typeset singleValue=""
+    if ! singleValue="$(oc get "${resourceType}" "${resourceName}" -n "${namespace}" -o jsonpath="${fieldPath}" 2>&1)"; then
+        echo "FAIL: ${resourceType} ${resourceName} not found in namespace ${namespace}: ${singleValue}" >&2
+        exit 1
+    fi
+    if [[ "${singleValue}" != "${expected}" ]]; then
+        echo "FAIL: ${resourceType} ${resourceName} ${fieldPath} is not ${expected} (observed: ${singleValue})" >&2
+        exit 1
+    fi
+    : "PASS: ${resourceType} ${resourceName} ${fieldPath} is ${expected}"
+    exit 0
+fi
+
 if [[ "${namespace}" == "-A" ]]; then
     values="$(oc get "${resourceType}" -A -o jsonpath="{range .items[*]}${fieldPath}{\"\n\"}{end}")"
 else

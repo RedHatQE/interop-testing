@@ -18,11 +18,13 @@ _propagate_junit () {
     if [[ -s "${SHARED_DIR}/${mergedJunitFile}" ]]; then
         return 0
     fi
-    if (( postProcessRc == 0 )) && [[ -s "${ARTIFACT_DIR}/${mergedJunitFile}" ]]; then
-        cp "${ARTIFACT_DIR}/${mergedJunitFile}" "${SHARED_DIR}/" || echo "WARNING: Failed to copy merged JUnit report to SHARED_DIR" >&2
-        return 0
+    if [[ -s "${ARTIFACT_DIR}/${mergedJunitFile}" ]]; then
+        if (( postProcessRc == 0 )) || [[ ! -f "${junitFile}" ]]; then
+            cp "${ARTIFACT_DIR}/${mergedJunitFile}" "${SHARED_DIR}/" || echo "WARNING: Failed to copy merged JUnit report to SHARED_DIR" >&2
+            return 0
+        fi
     fi
-    if [[ -f "${junitFile}" ]]; then
+    if (( postProcessRc != 0 )) && [[ -f "${junitFile}" ]]; then
         cp "${junitFile}" "${SHARED_DIR}/" || echo "WARNING: Failed to copy JUnit report to SHARED_DIR" >&2
     fi
 }
@@ -843,12 +845,7 @@ done
 if [[ -n "${_exitTrapVendorDir}" ]]; then
     source "${_exitTrapVendorDir}/vendor/ExitTrap--PostProcessPrep.sh"
 else
-    eval "$(
-        typeset -a _fURL=()
-        type -t wget 1>/dev/null && _fURL=(wget -nv -O-) || _fURL=(curl -fsSL)
-        "${_fURL[@]}" \
-            https://raw.githubusercontent.com/RedHatQE/OpenShift-LP-QE--Tools/2420b542141e9009f29ce02551244ebc43ed7060/libs/bash/ci-operator/interop/common/ExitTrap--PostProcessPrep.sh
-    )"
+    echo 'WARNING: vendored ExitTrap--PostProcessPrep.sh not found; junit post-processing skipped' >&2
 fi
 
 # Post-process the JUnit XML for Component Readiness routing.  This runs from

@@ -16,7 +16,8 @@
       ]
     },
     {
-      "name": "[sig--acs--compliance] compliance scan produces results",
+      "name": "[sig--acs--compliance] compliance scan harness is wired",
+      "originalName": "[sig--acs--compliance] compliance scan produces results",
       "product": "acs",
       "category": "acs--compliance",
       "labels": [

@@ -112,7 +112,8 @@ func decodeManifest(b []byte) (*Manifest, error) {
 
 // BuildSpecsByProductFS walks a filesystem (e.g. the embedded per-product
 // scenario tree), merges every *.json manifest it finds, and returns specs
-// grouped by product. Each product's directory owns its scenarios.json.
+// grouped by product. Each product owns a directory (acm/, acs/, cnv/,
+// odf/, quay/) containing per-area files such as acm/policy.json.
 func BuildSpecsByProductFS(fsys fs.FS) (map[string]et.ExtensionTestSpecs, error) {
 	var merged []ScenarioSpec
 	err := fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {

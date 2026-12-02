@@ -18,7 +18,8 @@
       ]
     },
     {
-      "name": "[sig--acs--network] network policy simulation applies",
+      "name": "[sig--acs--network] network policy simulation harness is wired",
+      "originalName": "[sig--acs--network] network policy simulation applies",
       "product": "acs",
       "category": "acs--network",
       "labels": [

@@ -16,7 +16,8 @@
       ]
     },
     {
-      "name": "[sig--cnv--storage] a DataVolume imports and binds",
+      "name": "[sig--cnv--storage] DataVolume CRD is installed",
+      "originalName": "[sig--cnv--storage] a DataVolume imports and binds",
       "product": "cnv",
       "category": "cnv--storage",
       "labels": [

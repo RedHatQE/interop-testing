@@ -23,6 +23,7 @@ typeset tsDir="${OTE__TS__DIR:-}"
 # scripts, so an empty utils tree is not a wired harness.
 typeset checkScript=''
 for checkScript in "${tsDir}"/utils/check-*.sh; do
+    [[ "${checkScript}" == *"/check-harness.sh" ]] && continue
     [[ -r "${checkScript}" ]] || continue
     break
 done

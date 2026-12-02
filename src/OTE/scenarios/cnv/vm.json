@@ -29,10 +29,10 @@
       ],
       "command": [
         "bash",
-        "${OTE__TS__DIR}/utils/check-resource-status.sh",
+        "${OTE__TS__DIR}/utils/check-resource-field.sh",
         "virtualmachines",
-        "Running",
-        "openshift-cnv"
+        "{.status.printableStatus}",
+        "Running"
       ]
     }
   ]

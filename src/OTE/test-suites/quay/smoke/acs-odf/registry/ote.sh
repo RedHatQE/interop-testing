@@ -182,9 +182,11 @@ _propagate_junit () {
     if [[ -s "${SHARED_DIR}/${mergedReport}" ]]; then
         return 0
     fi
-    if (( _mergeSucceeded )) && [[ -s "${ARTIFACT_DIR:-}/${mergedReport}" ]]; then
-        cp "${ARTIFACT_DIR}/${mergedReport}" "${SHARED_DIR}/" || true
-        return 0
+    if [[ -s "${ARTIFACT_DIR:-}/${mergedReport}" ]]; then
+        if (( _mergeSucceeded )) || [[ ! -f "${junitFile}" ]]; then
+            cp "${ARTIFACT_DIR}/${mergedReport}" "${SHARED_DIR}/" || true
+            return 0
+        fi
     fi
     if [[ -f "${junitFile}" ]]; then
         cp "${junitFile}" "${SHARED_DIR}/" || true
@@ -351,7 +353,7 @@ function GetQuayAuth () {
             # overwritten.
             typeset _createErrFile="${_scratchDir}/quayadmin-create.err"
             typeset -i _createRc=0
-            if ! ( QUAY_PASSWORD="${initPassword}" QUAY_NS="${QUAY_NS}" python3 -c "
+            ( QUAY_PASSWORD="${initPassword}" QUAY_NS="${QUAY_NS}" python3 -c "
 import base64, json, os
 print(json.dumps({
     'apiVersion': 'v1',
@@ -362,9 +364,8 @@ print(json.dumps({
         'username': base64.b64encode(b'quayadmin').decode(),
         'password': base64.b64encode(os.environ['QUAY_PASSWORD'].encode()).decode(),
     }}))
-" | oc create -f - >/dev/null 2>"${_createErrFile}" ); then
-                _createRc=$?
-            else
+" | oc create -f - >/dev/null 2>"${_createErrFile}" ) || _createRc=$?
+            if (( _createRc == 0 )); then
                 rm -f "${_createErrFile}"
             fi
             if (( _createRc != 0 )); then
@@ -570,8 +571,14 @@ for r in items:
         quayConfigSecret="$(oc get quayregistry "${QUAY_REGISTRY}" -n "${QUAY_NS}" \
             -o jsonpath='{.spec.configSecret}')" || quayConfigSecret=''
     fi
+    typeset quayOwnerUid=''
+    quayOwnerUid="$(oc get quayregistry "${QUAY_REGISTRY}" -n "${QUAY_NS}" -o jsonpath='{.metadata.uid}')" || quayOwnerUid=''
+    if [[ -z "${quayOwnerUid}" ]]; then
+        echo "ERROR: could not read uid for QuayRegistry ${QUAY_REGISTRY} in namespace ${QUAY_NS}; refusing to resolve Quay TLS trust without owner identity" >&2
+        return 1
+    fi
     oc get secrets -n "${QUAY_NS}" -o json | \
-        QUAY_OWNER="${QUAY_REGISTRY}" CA_DIR="${quayCaDir}" \
+        QUAY_OWNER="${QUAY_REGISTRY}" QUAY_OWNER_UID="${quayOwnerUid}" CA_DIR="${quayCaDir}" \
         QUAY_CONFIG_SECRET="${quayConfigSecret}" python3 -c "
 import base64, json, os, sys
 
@@ -581,6 +588,7 @@ except Exception:
     items = []
 
 owner = os.environ['QUAY_OWNER']
+owner_uid = os.environ.get('QUAY_OWNER_UID', '')
 ca_dir = os.environ['CA_DIR']
 config_secret = os.environ.get('QUAY_CONFIG_SECRET', '')
 counts = {'20-owned': 0, '25-ssl': 0}
@@ -595,7 +603,7 @@ def write(prefix, payload):
 
 for s in items:
     refs = (s.get('metadata') or {}).get('ownerReferences') or []
-    owned = any(r.get('kind') == 'QuayRegistry' and (r.get('name') or '') == owner for r in refs)
+    owned = any(r.get('kind') == 'QuayRegistry' and (r.get('name') or '') == owner and (r.get('uid') or '') == owner_uid for r in refs)
     data = s.get('data') or {}
     if not owned:
         # A non-owner secret is only consulted when the registry's own

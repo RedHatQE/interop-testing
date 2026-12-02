@@ -132,9 +132,9 @@ _propagate_junit () {
     if [[ -s "${SHARED_DIR}/${mergedJunitFile}" ]]; then
         return 0
     fi
-    if (( mergeSucceeded )) && [[ -s "${ARTIFACT_DIR}/${mergedJunitFile}" ]]; then
+    if [[ -s "${ARTIFACT_DIR}/${mergedJunitFile}" ]] && { (( mergeSucceeded )) || [[ ! -e "${junitFile}" ]]; }; then
         cp "${ARTIFACT_DIR}/${mergedJunitFile}" "${SHARED_DIR}/" || printf '%s\n' "WARNING: failed to copy ${ARTIFACT_DIR}/${mergedJunitFile} to ${SHARED_DIR}/" >&2
-    else
+    elif (( ! mergeSucceeded )) && [[ -e "${junitFile}" ]]; then
         cp "${junitFile}" "${SHARED_DIR}/" || printf '%s\n' "WARNING: failed to copy ${junitFile} to ${SHARED_DIR}/" >&2
     fi
 }
@@ -392,7 +392,14 @@ if [[ "${quayFound}" == "false" ]]; then
   # creation in the namespace the openshift-plus policies target (Best
   # Practices: `oc wait --for=create`; plain condition waits fail fast on
   # NotFound), and only record the skip when nothing appears.
-  if oc wait quayregistry --all -n local-quay --for=create --timeout=120s 1>/dev/null 2>&1; then
+  typeset _quayWaitErr=""
+  typeset -i _quayWaitRc=0
+  typeset -i _quayWaitStart=0
+  _quayWaitStart=$(date +%s)
+  typeset -i _quayWaitElapsed=0
+  _quayWaitErr="$(oc wait quayregistry --all -n local-quay --for=create --timeout=120s 2>&1 1>/dev/null)" || _quayWaitRc=$?
+  _quayWaitElapsed=$(( $(date +%s) - _quayWaitStart ))
+  if (( _quayWaitRc == 0 )); then
     if ! oc wait quayregistry --all -n local-quay \
       --for condition=Available=True \
       --timeout=10m; then
@@ -403,30 +410,44 @@ if [[ "${quayFound}" == "false" ]]; then
     fi
     RecordResult "quay-registry-available" "passed" "" "$(( $(date +%s) - quayStart ))"
   else
+    if [[ "${_quayWaitErr,,}" != *"timed out"* ]]; then
+      printf '%s\n' "Warning: could not wait for QuayRegistry creation in namespace local-quay (rc=${_quayWaitRc}): ${_quayWaitErr}" >&2
+      quaySearchIncomplete=true
+    fi
     typeset _quayFollowJson=""
     typeset -i _quayFollowRc=0
     typeset -i _quayFollowCount=0
     typeset _quayFollowHandled=false
-    _quayFollowJson="$(oc get quayregistry -n local-quay --request-timeout=60s -o json 2>&1)" || _quayFollowRc=$?
-    if (( _quayFollowRc != 0 )); then
-      printf '%s\n' "Warning: could not query QuayRegistry in namespace local-quay after wait failure (rc=${_quayFollowRc}): ${_quayFollowJson}" >&2
-      quaySearchIncomplete=true
-    else
-      if ! _quayFollowCount="$(printf '%s' "${_quayFollowJson}" | jq '.items | length')"; then
-        printf '%s\n' "Warning: could not count QuayRegistry objects in namespace local-quay after wait failure" >&2
+    if [[ "${_quayWaitErr,,}" == *"timed out"* ]]; then
+      _quayFollowJson="$(oc get quayregistry -n local-quay --request-timeout=60s -o json 2>&1)" || _quayFollowRc=$?
+      if (( _quayFollowRc != 0 )); then
+        printf '%s\n' "Warning: could not query QuayRegistry in namespace local-quay after wait failure (rc=${_quayFollowRc}): ${_quayFollowJson}" >&2
         quaySearchIncomplete=true
-      elif (( _quayFollowCount > 0 )); then
-        if ! oc wait quayregistry --all -n local-quay --for condition=Available=True --timeout=10m; then
-          RecordResult "quay-registry-available" "failed" "QuayRegistry in namespace local-quay did not become Available within 10 minutes" "$(( $(date +%s) - quayStart ))"
-          oc get quayregistry -n local-quay --ignore-not-found -o yaml || true
-          oc describe quayregistry -n local-quay || true
-          exit 1
+      else
+        if ! _quayFollowCount="$(printf '%s' "${_quayFollowJson}" | jq '.items | length')"; then
+          printf '%s\n' "Warning: could not count QuayRegistry objects in namespace local-quay after wait failure" >&2
+          quaySearchIncomplete=true
+        elif (( _quayFollowCount > 0 )); then
+          if ! oc wait quayregistry --all -n local-quay --for condition=Available=True --timeout=10m; then
+            RecordResult "quay-registry-available" "failed" "QuayRegistry in namespace local-quay did not become Available within 10 minutes" "$(( $(date +%s) - quayStart ))"
+            oc get quayregistry -n local-quay --ignore-not-found -o yaml || true
+            oc describe quayregistry -n local-quay || true
+            exit 1
+          fi
+          RecordResult "quay-registry-available" "passed" "" "$(( $(date +%s) - quayStart ))"
+          _quayFollowHandled=true
         fi
-        RecordResult "quay-registry-available" "passed" "" "$(( $(date +%s) - quayStart ))"
-        _quayFollowHandled=true
       fi
     fi
     if [[ "${_quayFollowHandled}" == "false" ]]; then
+      if (( _quayWaitElapsed < 110 )) && (( _quayFollowRc == 0 )); then
+        if (( _quayFollowCount == 0 )); then
+          if [[ "${quaySearchIncomplete}" != "true" ]]; then
+            printf '%s\n' "Warning: could not wait for QuayRegistry creation in namespace local-quay (rc=${_quayWaitRc}): ${_quayWaitErr}" >&2
+          fi
+          quaySearchIncomplete=true
+        fi
+      fi
       printf '%s\n' "Warning: no QuayRegistry found in namespaces: ${quayNamespacesArr[*]} after waiting 2 minutes for its creation in local-quay" >&2
       if [[ "${quaySearchIncomplete}" == "true" ]]; then
         RecordResult "quay-registry-available" "failed" "No QuayRegistry found in namespaces: ${quayNamespacesArr[*]} (waited 2 minutes for creation in local-quay) but the search was incomplete due to one or more query failures" "$(( $(date +%s) - quayStart ))"
@@ -990,10 +1011,21 @@ while :; do
   mapfile -t recheckPoliciesArr < "${_recheckFilterTmp}"
   rm -f "${_recheckFilterTmp}"
   if (( ${#recheckPoliciesArr[@]} > 0 )); then
+    typeset -i _recheckRemaining=0
+    _recheckRemaining=$(( stepDeadline - $(date +%s) - reportReserveSeconds ))
+    if (( _recheckRemaining <= 0 )); then
+      printf '[%s] ERROR: no time left in the step budget for another compliance pass\n' "$(date -u +%FT%TZ)" >&2
+      RecordResult "policies-compliant" "failed" "Compliance wait stopped after $(( ($(date +%s) - complianceStart) / 60 )) minutes: the step time budget was exhausted before the policy set stabilized${missingExpectedNote}${complianceSkipNote}" "$(( $(date +%s) - complianceStart ))"
+      exit 1
+    fi
+    typeset -i _recheckTimeout="${_recheckRemaining}"
+    if (( _recheckTimeout > 300 )); then
+      _recheckTimeout=300
+    fi
     if ! oc wait -n policies \
       --for jsonpath='{.status.compliant}'=Compliant \
       --request-timeout=60s \
-      --timeout=5m "${recheckPoliciesArr[@]}"; then
+      --timeout=${_recheckTimeout}s "${recheckPoliciesArr[@]}"; then
       : "The final snapshot is not compliant; re-running the compliance wait"
       policyCount="${complianceStableCount}"
       continue
