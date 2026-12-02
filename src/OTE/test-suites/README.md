@@ -89,7 +89,8 @@ Default: `$HOME/ote` (can be overridden via Makefile or environment)
 
 Each `ote.sh` must:
 
-1. ✅ **Exit 0 on success**, non-zero on failure
+1. ✅ **Exit 0 on success**, `200` to report a skip, any other non-zero on failure
+   (`200` is the adapter's skip signal; codes 1-2 are treated as failures)
 2. ✅ **Print clear status messages** (INFO/PASS/FAIL/SKIP)
 3. ✅ **Handle missing dependencies gracefully** (skip if not applicable)
 4. ✅ **Be idempotent** (safe to run multiple times)
@@ -104,8 +105,8 @@ set -euo pipefail
 echo "INFO: Checking for ACM PolicySet CRD..."
 
 if ! oc get crd policysets.policy.open-cluster-management.io &>/dev/null; then
-    echo "FAIL: PolicySet CRD not found"
-    exit 1
+    echo "SKIP: PolicySet CRD not found (policy framework not installed)"
+    exit 200
 fi
 
 echo "PASS: PolicySet CRD is installed"

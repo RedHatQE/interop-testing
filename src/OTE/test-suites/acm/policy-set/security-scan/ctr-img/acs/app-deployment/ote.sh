@@ -185,13 +185,27 @@ function RunTestCase1 () {
     # Raised to the caller so the deploy row names the failure it recorded.
     typeset -g case1FailureMsg=''
 
-    # Download jq
+    # Download jq and verify it against the pinned SHA-256 before it is
+    # executed: the ACS credential flow depends on this binary, and an
+    # intercepted or corrupted download (for example an HTML error page)
+    # must fail here instead of misbehaving inside the secret handling.
+    typeset -r jqSha256='af986793a515d500ab2d35f8d2aecd656e764504b789b66d7e1a0b727a124c44'
     curl -fsSL https://github.com/stedolan/jq/releases/download/jq-1.6/jq-linux64 -o /tmp/jq || return 1
+    if [[ "$(sha256sum /tmp/jq | cut -d' ' -f1)" != "${jqSha256}" ]]; then
+        echo "ERROR: jq download failed checksum verification" >&2
+        return 1
+    fi
     chmod +x /tmp/jq || return 1
 
-    # Clone and deploy
-    git clone --depth 1 https://github.com/stolostron/policy-collection.git || return 1
-    cd policy-collection/deploy/ || return 1
+    # A fresh checkout on every run: a leftover clone from an earlier attempt
+    # in the same pod makes `git clone` fail before the deployment is retried
+    # (the test-suite README requires every ote.sh to be safe to re-run), so
+    # the clone goes into a unique temporary directory that the EXIT trap
+    # removes.
+    typeset -g policyCollectionDir=''
+    policyCollectionDir="$(mktemp -d /tmp/policy-collection.XXXXXX)"
+    git clone --depth 1 https://github.com/stolostron/policy-collection.git "${policyCollectionDir}" || return 1
+    cd "${policyCollectionDir}/deploy/" || return 1
     echo 'y' | ./deploy.sh -p httpd-example -n policies -u https://github.com/gparvin/grc-demo.git -a e2e-opp || return 1
 
     # Wait for the e2e-opp namespace the policy deployment creates
@@ -417,6 +431,7 @@ AcsListMatchingImages () {
     typeset repo="${1}"; shift
     typeset depth="${1}"; shift
     typeset digest="${1}"; shift
+    typeset -i deadline="${1}"; shift
     typeset -a tlsOpts=( "$@" )
     typeset -i pageLimit=1000
     typeset -i pageCap=100
@@ -425,10 +440,16 @@ AcsListMatchingImages () {
     typeset -i pageRecords=0
     typeset -i matchTotal=0
     typeset -i fetchRc=0
+    typeset -i remaining=0
+    typeset -i requestTimeout=0
+    typeset -i connectTimeout=0
     typeset pageJson=''
     typeset pageMatches=''
     typeset matches='[]'
-    # The walk is bounded by the listing and by a page cap.  The cap fails
+    # The walk is bounded by the listing, by a page cap and by the phase
+    # deadline: every request is capped by the time the deadline has left,
+    # so a slow or stalling server cannot spend more than the phase budget
+    # inside one attempt.  The cap fails
     # closed: a bare break would end the loop silently and answer [] with
     # success for an image past the last page reviewed, so the capped walk
     # records a failed request that the caller retries and finally reports as
@@ -439,13 +460,22 @@ AcsListMatchingImages () {
             fetchRc=1
             break
         fi
+        remaining=$(( deadline - $(date +%s) ))
+        if (( remaining <= 0 )); then
+            fetchRc=3
+            break
+        fi
+        requestTimeout=60
+        connectTimeout=15
+        (( remaining < requestTimeout )) && requestTimeout="${remaining}"
+        (( remaining < connectTimeout )) && connectTimeout="${remaining}"
         offset=$(( page * pageLimit ))
         # Each page runs in a command-substitution subshell with xtrace
         # disabled and curl reads the password from a process-substitution
         # config, so the credential appears in neither the trace nor argv.
         pageJson="$(
             set +x
-            curl -fsSL "${tlsOpts[@]}" --connect-timeout 15 --max-time 60 \
+            curl -fsSL "${tlsOpts[@]}" --connect-timeout "${connectTimeout}" --max-time "${requestTimeout}" \
                 --config <(printf 'user = "admin:%s"\n' "$(cat "${passFile}")") \
                 "https://${host}/v1/images?pagination.limit=${pageLimit}&pagination.offset=${offset}"
         )" || { fetchRc=$?; break; }
@@ -483,16 +513,30 @@ function RunTestCase2 () {
     # the ACS retry budget on an empty host or password.
     typeset acsHost=""
     typeset acsPassFile="/tmp/acs-admin-password"
-    if ! acsHost=$(oc get secret -n stackrox sensor-tls -o json | /tmp/jq -r '.data."acs-host"' | base64 -d); then
+    # The secret fields are required to be nonempty JSON strings before they
+    # are decoded: a missing field makes jq -r print the literal "null",
+    # which is valid base64 and would otherwise decode to nonempty garbage
+    # bytes that pass the emptiness checks below.
+    typeset acsHostB64=''
+    if ! acsHostB64=$(oc get secret -n stackrox sensor-tls -o json | /tmp/jq -r 'if ((.data."acs-host" // "") | type) == "string" and ((.data."acs-host" // "") | length) > 0 then .data."acs-host" else "" end'); then
         echo "ERROR: Could not read the ACS host from secret stackrox/sensor-tls" >&2
         return 1
     fi
-    if [[ -z "${acsHost}" ]]; then
+    if [[ -z "${acsHostB64}" ]]; then
         echo "ERROR: Secret stackrox/sensor-tls carries no acs-host value" >&2
         return 1
     fi
+    if ! acsHost=$(printf '%s' "${acsHostB64}" | base64 -d) || [[ -z "${acsHost}" ]]; then
+        echo "ERROR: The acs-host value in secret stackrox/sensor-tls is empty or not valid base64" >&2
+        return 1
+    fi
     ( set +x
-      oc get secret -n stackrox central-htpasswd -o json | /tmp/jq -r '.data.password' | base64 -d >"${acsPassFile}"
+      typeset passB64=''
+      passB64=$(oc get secret -n stackrox central-htpasswd -o json | /tmp/jq -r 'if ((.data.password // "") | type) == "string" and ((.data.password // "") | length) > 0 then .data.password else "" end') || exit 1
+      if [[ -z "${passB64}" ]]; then
+          exit 1
+      fi
+      printf '%s' "${passB64}" | base64 -d >"${acsPassFile}"
     ) || true
     if [[ ! -s "${acsPassFile}" ]]; then
         echo "ERROR: Could not read the ACS admin password from secret stackrox/central-htpasswd" >&2
@@ -647,21 +691,30 @@ def lastn($d): split("/") | .[-$d:] | join("/");
 
     typeset -i retries=10
     typeset -i retryInterval=30
+    # Hard budget for the whole ACS polling phase, covering retry sleeps and
+    # page requests alike: a single attempt can walk up to 100 pages with a
+    # 60-second request timeout each, which on its own can outlast the step
+    # budget without ever recording the ACS failure.  Every request and sleep
+    # in the phase is capped by the time this budget has left, and exhausting
+    # it stops the phase so the failure row is recorded.
+    typeset -i acsPhaseBudgetSeconds=600
+    typeset -i acsPhaseDeadline=$(( $(date +%s) + acsPhaseBudgetSeconds ))
     typeset isImageFound=false
     typeset httpdImageJson="" cves="" image="" recordValid=""
     typeset -i matchCount=0
     typeset -i multiMatchCount=0
 
-    : "Waiting for httpd-example image to appear in ACS (max $((retries * retryInterval))s)..."
+    : "Waiting for httpd-example image to appear in ACS (max ${acsPhaseBudgetSeconds}s)..."
     typeset -i attempt=0
     for ((attempt = 1; attempt <= retries; ++attempt)); do
         : "Attempt ${attempt}/${retries}: Querying ACS for httpd-example image..."
         # The listing is paged inside the helper: one request answers at most
         # 1000 records, so a single unpaginated query misses the image in a
-        # large registry.  A failed listing is retried like an empty answer.
+        # large registry.  A failed listing (including a page walk that ran
+        # out of phase budget, exit code 3) is retried like an empty answer.
         httpdImageJson='[]'
         httpdImageJson="$(AcsListMatchingImages "${acsHost}" "${acsPassFile}" "${jqFilter}" \
-            "${deployedRepo}" "${deployedRepoDepth}" "${deployedDigest}" "${acsTlsOpts[@]}")" \
+            "${deployedRepo}" "${deployedRepoDepth}" "${deployedDigest}" "${acsPhaseDeadline}" "${acsTlsOpts[@]}")" \
             || httpdImageJson='[]'
         # Read the record only out of a single-element answer.  Two or more
         # matching records are named and retried instead of being read: jq
@@ -691,7 +744,15 @@ def lastn($d): split("/") | .[-$d:] | join("/");
             fi
         fi
 
-        [ "${attempt}" -lt "${retries}" ] && sleep "${retryInterval}"
+        if (( attempt < retries )); then
+            typeset -i sleepRemaining=$(( acsPhaseDeadline - $(date +%s) ))
+            if (( sleepRemaining <= 0 )); then
+                : "ACS polling phase budget exhausted; stopping the wait"
+                break
+            fi
+            (( sleepRemaining > retryInterval )) && sleepRemaining="${retryInterval}"
+            sleep "${sleepRemaining}"
+        fi
     done
 
     rm -f "${acsPassFile}" /tmp/acs-ingress-ca.crt /tmp/acs-central-ca.crt
@@ -701,7 +762,10 @@ def lastn($d): split("/") | .[-$d:] | join("/");
         # answering with several records is a different fault from a scan that
         # never happened, and the row has to say which one it was.
         if (( multiMatchCount > 1 )); then
-            acsFailureMsg="ACS returned ${multiMatchCount} matching records for ${deployedRepo} after $((retries * retryInterval))s; the check accepts exactly one record"
+            acsFailureMsg="ACS returned ${multiMatchCount} matching records for ${deployedRepo} after ${acsPhaseBudgetSeconds}s; the check accepts exactly one record"
+            printf '%s\n' "ERROR: ${acsFailureMsg}" >&2
+        else
+            acsFailureMsg="ACS did not report the httpd-example image with scan results within ${acsPhaseBudgetSeconds}s"
             printf '%s\n' "ERROR: ${acsFailureMsg}" >&2
         fi
         return 1
@@ -715,11 +779,14 @@ def lastn($d): split("/") | .[-$d:] | join("/");
 ################################################################################
 # Load ExitTrap library for Component Readiness JUnit remapping
 # Per Best Practices: Use exact pattern from library documentation.
+# The URL is pinned to a commit, not a moving branch: this code runs in a
+# shell with cluster credentials, so an unreviewed push to the library's
+# main branch must not change this step's behavior.
 eval "$(
     typeset -a _fURL=()
     type -t wget 1>/dev/null && _fURL=(wget -nv -O-) || _fURL=(curl -fsSL)
     "${_fURL[@]}" \
-        https://raw.githubusercontent.com/RedHatQE/OpenShift-LP-QE--Tools/refs/heads/main/libs/bash/ci-operator/interop/common/ExitTrap--PostProcessPrep.sh
+        https://raw.githubusercontent.com/RedHatQE/OpenShift-LP-QE--Tools/2420b542141e9009f29ce02551244ebc43ed7060/libs/bash/ci-operator/interop/common/ExitTrap--PostProcessPrep.sh
 )"
 
 # Post-process the JUnit XML for Component Readiness routing.  This runs from
@@ -756,6 +823,7 @@ trap '{(
     PostProcessJunit
     _propagate_junit
     rm -f /tmp/acs-admin-password
+    rm -rf "${policyCollectionDir:-}"
     true
 )}' EXIT
 
@@ -783,7 +851,9 @@ elif ! grep -qi quayintegration <<< "${apiOutput}"; then
         testFailureMsg["${test}"]="QuayIntegration CRD not available - Quay Bridge Operator not installed"
     done
 
-    exit 0
+    # 200 is the adapter's skip signal: an absent CRD is an environment
+    # limitation, not a pass, even though every row is skipped.
+    exit 200
 fi
 
 typeset getOutput=""

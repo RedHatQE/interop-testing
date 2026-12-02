@@ -3,8 +3,11 @@ package adapter
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -149,6 +152,20 @@ func TestToSpec_TimeoutParsing(t *testing.T) {
 	}
 }
 
+func TestToSpec_InvalidLifecycle(t *testing.T) {
+	// An unrecognized lifecycle value must be rejected at build time, not
+	// silently mapped to blocking.
+	_, err := toSpec(ScenarioSpec{
+		Name:      "[sig-test] bad lifecycle",
+		Product:   "prod",
+		Command:   []string{"true"},
+		Lifecycle: "Informing",
+	})
+	if err == nil || !strings.Contains(err.Error(), "lifecycle") {
+		t.Errorf("expected lifecycle validation error, got: %v", err)
+	}
+}
+
 func TestLifecycle(t *testing.T) {
 	tests := []struct {
 		input string
@@ -187,7 +204,23 @@ func TestRunScenario_SkipIfEnvUnset(t *testing.T) {
 	}
 }
 
-func TestRunScenario_ExitCodeTwo(t *testing.T) {
+func TestRunScenario_SkipExitCode(t *testing.T) {
+	sc := ScenarioSpec{
+		Name:    "[sig-test] skip exit code test",
+		Product: "prod",
+		Command: []string{"sh", "-c", fmt.Sprintf("exit %d", skipExitCode)},
+	}
+
+	result := runScenario(context.Background(), sc)
+	if result.Result != et.ResultSkipped {
+		t.Errorf("expected skipped for exit %d, got %v", skipExitCode, result.Result)
+	}
+}
+
+func TestRunScenario_ExitCodeTwoIsFailure(t *testing.T) {
+	// Exit code 2 is what bash uses for syntax errors and builtin misuse;
+	// it must NOT be reported as a skip (regression: a broken script used to
+	// pass as skipped).
 	sc := ScenarioSpec{
 		Name:    "[sig-test] exit 2 test",
 		Product: "prod",
@@ -195,8 +228,8 @@ func TestRunScenario_ExitCodeTwo(t *testing.T) {
 	}
 
 	result := runScenario(context.Background(), sc)
-	if result.Result != et.ResultSkipped {
-		t.Errorf("expected skipped for exit 2, got %v", result.Result)
+	if result.Result != et.ResultFailed {
+		t.Errorf("expected failed for exit 2, got %v", result.Result)
 	}
 }
 
@@ -250,6 +283,53 @@ func TestRunScenario_Timeout(t *testing.T) {
 	}
 }
 
+func TestRunScenario_TimeoutRunsTermTrap(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping timeout test in short mode")
+	}
+
+	// Regression test: on timeout the adapter used to SIGKILL the script's
+	// shell immediately (default exec.Cancel), so a `trap ... TERM` cleanup
+	// never ran. The timeout must deliver SIGTERM to the process group first.
+	sc := ScenarioSpec{
+		Name:    "[sig-test] timeout term trap test",
+		Product: "prod",
+		Command: []string{"sh", "-c", "trap 'echo CLEANED' TERM; sleep 30"},
+		Timeout: "500ms",
+	}
+
+	result := runScenario(context.Background(), sc)
+	if result.Result != et.ResultFailed {
+		t.Errorf("expected failed on timeout, got %v", result.Result)
+	}
+	if !strings.Contains(result.Error, "timeout") {
+		t.Errorf("expected timeout in error, got: %s", result.Error)
+	}
+	if !strings.Contains(result.Output, "CLEANED") {
+		t.Errorf("TERM trap did not run before the kill; output: %q", result.Output)
+	}
+}
+
+func TestRunScenario_PreservesShellExpressions(t *testing.T) {
+	// The adapter substitutes only the ${OTE__TS__DIR} placeholder: a shell
+	// construct like ${VAR:-default} belongs to the child shell and must reach
+	// it verbatim (regression: os.Expand used to replace the whole expression
+	// with empty text).
+	sc := ScenarioSpec{
+		Name:    "[sig-test] shell expression preservation test",
+		Product: "prod",
+		Command: []string{"sh", "-c", `v="${MISSING_VAR_12345:-fallback}"; printf '%s' "$v"`},
+	}
+
+	result := runScenario(context.Background(), sc)
+	if result.Result != et.ResultPassed {
+		t.Fatalf("expected passed, got %v: %s", result.Result, result.Error)
+	}
+	if got := strings.TrimSpace(result.Output); got != "fallback" {
+		t.Errorf("shell default expression was not preserved for the child shell; output: %q", got)
+	}
+}
+
 func TestRunScenario_OTETSDirValidation(t *testing.T) {
 	// This test verifies that when OTE__TS__DIR is not set, the fallback mechanism
 	// kicks in and allows scenarios with workDir to run successfully.
@@ -271,7 +351,7 @@ func TestRunScenario_OTETSDirValidation(t *testing.T) {
 		Name:    "[sig-test] workdir with fallback",
 		Product: "prod",
 		Command: []string{"/usr/bin/true"}, // Use absolute path
-		WorkDir: "/tmp", // Use a path that exists
+		WorkDir: "/tmp",                    // Use a path that exists
 	}
 
 	result := runScenario(context.Background(), sc)
@@ -298,30 +378,110 @@ func TestRunScenario_OTETSDirExpansionWithFallback(t *testing.T) {
 	// Unset the variable to force fallback
 	os.Unsetenv("OTE__TS__DIR")
 
-	// This scenario uses ${OTE__TS__DIR} in both command and workDir
+	// printf receives ${OTE__TS__DIR} as a direct argument: no shell is
+	// involved, so this only passes if the adapter expanded the argument
+	// itself (the child environment is not consulted).
 	sc := ScenarioSpec{
 		Name:    "[sig-test] fallback expansion test",
 		Product: "prod",
-		Command: []string{"sh", "-c", "echo ${OTE__TS__DIR}"},
+		Command: []string{"printf", "%s", "${OTE__TS__DIR}"},
 	}
 
 	result := runScenario(context.Background(), sc)
 
-	// The command should run successfully (echo always passes)
 	if result.Result != et.ResultPassed {
-		t.Errorf("expected passed, got %v: %s", result.Result, result.Error)
+		t.Fatalf("expected passed, got %v: %s", result.Result, result.Error)
 	}
 
-	// The expansion should have resolved to an actual path in the child environment,
-	// not the literal string "${OTE__TS__DIR}"
+	// The fallback value: executable directory + /test-suites.
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatalf("os.Executable: %v", err)
+	}
+	want := filepath.Join(filepath.Dir(exe), "test-suites")
+
 	output := strings.TrimSpace(result.Output)
-	if strings.Contains(output, "${OTE__TS__DIR}") || output == "" {
-		t.Errorf("OTE__TS__DIR was not available to child process; output: %q", output)
+	if output != want {
+		t.Errorf("adapter-side expansion: got %q, want %q", output, want)
+	}
+}
+
+func TestRunScenario_ExpansionUsesScenarioTSDir(t *testing.T) {
+	// Verifies adapter-side expansion of ${OTE__TS__DIR} in both a command
+	// argument and WorkDir, using a shell-free command so only the adapter's
+	// expansion can satisfy the assertion.
+	tsDir := t.TempDir()
+
+	orig := os.Getenv("OTE__TS__DIR")
+	defer func() {
+		if orig != "" {
+			os.Setenv("OTE__TS__DIR", orig)
+		} else {
+			os.Unsetenv("OTE__TS__DIR")
+		}
+	}()
+	os.Setenv("OTE__TS__DIR", tsDir)
+
+	sc := ScenarioSpec{
+		Name:    "[sig-test] scenario tsdir expansion test",
+		Product: "prod",
+		Command: []string{"printf", "%s", "${OTE__TS__DIR}"},
+		WorkDir: "${OTE__TS__DIR}",
 	}
 
-	// Verify the output is a plausible path
-	if !strings.Contains(output, "/") {
-		t.Errorf("OTE__TS__DIR value doesn't look like a path: %q", output)
+	result := runScenario(context.Background(), sc)
+	if result.Result != et.ResultPassed {
+		t.Fatalf("expected passed, got %v: %s", result.Result, result.Error)
+	}
+	if got := strings.TrimSpace(result.Output); got != tsDir {
+		t.Errorf("command argument expansion: got %q, want %q", got, tsDir)
+	}
+}
+
+func TestRunScenario_ParallelExpansionNoEnvRace(t *testing.T) {
+	// Regression test: runScenario used to expand ${OTE__TS__DIR} by mutating
+	// the process-wide environment, which raced between parallel scenarios.
+	// Every parallel run must resolve the same fallback value.
+	orig := os.Getenv("OTE__TS__DIR")
+	defer func() {
+		if orig != "" {
+			os.Setenv("OTE__TS__DIR", orig)
+		} else {
+			os.Unsetenv("OTE__TS__DIR")
+		}
+	}()
+	os.Unsetenv("OTE__TS__DIR")
+
+	const n = 8
+	results := make([]*et.ExtensionTestResult, n)
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			sc := ScenarioSpec{
+				Name:    fmt.Sprintf("[sig-test] parallel expansion %d", i),
+				Product: "prod",
+				Command: []string{"printf", "%s", "${OTE__TS__DIR}"},
+			}
+			results[i] = runScenario(context.Background(), sc)
+		}(i)
+	}
+	wg.Wait()
+
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatalf("os.Executable: %v", err)
+	}
+	want := filepath.Join(filepath.Dir(exe), "test-suites")
+	for i, r := range results {
+		if r.Result != et.ResultPassed {
+			t.Errorf("scenario %d: expected passed, got %v: %s", i, r.Result, r.Error)
+			continue
+		}
+		if got := strings.TrimSpace(r.Output); got != want {
+			t.Errorf("scenario %d: expansion got %q, want %q", i, got, want)
+		}
 	}
 }
 

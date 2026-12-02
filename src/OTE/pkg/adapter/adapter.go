@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -32,6 +33,14 @@ const (
 	// gracefulKillDelay is the time we wait for a process to exit after SIGTERM before
 	// escalating to SIGKILL. This gives scripts a chance to clean up cluster state.
 	gracefulKillDelay = 10 * time.Second
+
+	// skipExitCode is the exit code a scenario script uses to report "skip".
+	// It must stay clear of the codes shells and CLI tools already use for
+	// their own failures: bash exits 1 and 2 for errors (including syntax
+	// errors), 126/127 for permission/lookup failures and 128+n for signals.
+	// 200 is outside all of those ranges, so a skip can never be confused
+	// with a broken script.
+	skipExitCode = 200
 )
 
 // getTestSuitesDir returns the OTE__TS__DIR value, or a fallback if not set.
@@ -146,6 +155,15 @@ func buildSpecs(scenarios []ScenarioSpec) (map[string]et.ExtensionTestSpecs, err
 }
 
 func toSpec(sc ScenarioSpec) (*et.ExtensionTestSpec, error) {
+	// Reject unrecognized lifecycle values instead of silently mapping them to
+	// blocking: a typo like "Informing" would otherwise turn an informing test
+	// into a blocking one.
+	switch sc.Lifecycle {
+	case "", "informing", "blocking":
+	default:
+		return nil, fmt.Errorf("invalid lifecycle %q (want \"informing\" or \"blocking\")", sc.Lifecycle)
+	}
+
 	tags := map[string]string{}
 	for k, v := range sc.Tags { // arbitrary extra tags from JSON
 		tags[k] = v
@@ -253,30 +271,36 @@ func runScenario(ctx context.Context, sc ScenarioSpec) *et.ExtensionTestResult {
 			"", "OTE__TS__DIR could not be determined (not set and executable path unavailable)")
 	}
 
-	// Temporarily set OTE__TS__DIR in the current process environment for expansion.
-	// This allows os.ExpandEnv to resolve ${OTE__TS__DIR} in both command args and workDir.
-	if tsDir != "" {
-		oldVal := os.Getenv("OTE__TS__DIR")
-		os.Setenv("OTE__TS__DIR", tsDir)
-		defer func() {
-			if oldVal == "" {
-				os.Unsetenv("OTE__TS__DIR")
-			} else {
-				os.Setenv("OTE__TS__DIR", oldVal)
-			}
-		}()
-	}
-
-	// Expand env vars in command args (e.g., ${OTE__TS__DIR}/utils/check-harness.sh).
+	// Expand the adapter-owned asset placeholder in command args and workDir
+	// (e.g., ${OTE__TS__DIR}/utils/check-harness.sh) without touching the
+	// process environment: runScenario can run concurrently (RunParallel), so
+	// mutating os.Environ here would race with parallel scenarios.  Only the
+	// ${OTE__TS__DIR} placeholder is substituted: every other $ expression
+	// reaches the child verbatim, so shell constructs like ${VAR:-default} or
+	// positional parameters are evaluated by the child shell against the child
+	// environment (which carries the scenario's env overrides), not silently
+	// replaced from the parent's environment.
 	expandedCmd := make([]string, len(sc.Command))
 	for i, arg := range sc.Command {
-		expandedCmd[i] = os.ExpandEnv(arg)
+		expandedCmd[i] = expandTSDir(arg, tsDir)
 	}
-
-	// Expand environment variables in workDir (e.g., ${OTE__TS__DIR}).
-	expandedWorkDir := os.ExpandEnv(sc.WorkDir)
+	expandedWorkDir := expandTSDir(sc.WorkDir, tsDir)
 
 	cmd := exec.CommandContext(runCtx, expandedCmd[0], expandedCmd[1:]...)
+
+	// On timeout, the default Cancel SIGKILLs the direct child immediately,
+	// before the script's TERM/EXIT traps can run. Send SIGTERM to the whole
+	// process group instead; the runCtx.Done() branch below escalates to
+	// SIGKILL after gracefulKillDelay.
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return os.ErrProcessDone
+		}
+		if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM); err != nil && err != syscall.ESRCH {
+			return err
+		}
+		return nil
+	}
 
 	// Set up environment: start with current environ, ensure OTE__TS__DIR is set,
 	// then apply scenario-specific overrides.
@@ -293,6 +317,11 @@ func runScenario(ctx context.Context, sc ScenarioSpec) *et.ExtensionTestResult {
 	// Set process group so we can kill the whole tree on timeout. This prevents
 	// orphaned oc/curl/skopeo processes when a scenario times out.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+
+	// Bound the post-exit wait for output pipes: a child that starts its own
+	// session and keeps stdout/stderr open would otherwise hold cmd.Wait (and
+	// the final <-done receive in the timeout path) open past every signal.
+	cmd.WaitDelay = gracefulKillDelay
 
 	// Bounded buffer to prevent memory exhaustion on long scripts with set -x.
 	buf := &limitedBuffer{max: maxOutputBytes}
@@ -315,14 +344,26 @@ func runScenario(ctx context.Context, sc ScenarioSpec) *et.ExtensionTestResult {
 
 	select {
 	case err := <-done:
+		if runCtx.Err() != nil {
+			// The context expired and cmd.Cancel delivered SIGTERM to the
+			// process group; the group leader has exited. Kill any stragglers
+			// it left behind (oc/curl/skopeo children).
+			if cmd.Process != nil {
+				_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			}
+			return result(sc, start, time.Now(), et.ResultFailed,
+				buf.String(), "timeout or context cancelled")
+		}
 		// Command finished normally (or failed).
 		if err != nil {
 			if exitErr, ok := err.(*exec.ExitError); ok {
 				exitCode := exitErr.ExitCode()
-				// Exit code 2 is the OTE/interop convention for skip.
-				if exitCode == 2 {
+				// Exit code 200 is the OTE/interop convention for skip; it is
+				// deliberately outside the range shells and CLI tools use for
+				// their own errors (see skipExitCode).
+				if exitCode == skipExitCode {
 					return result(sc, start, time.Now(), et.ResultSkipped,
-						buf.String(), "exit code 2 (skip)")
+						buf.String(), fmt.Sprintf("exit code %d (skip)", skipExitCode))
 				}
 				// Any other non-zero exit is a failure.
 				res = et.ResultFailed
@@ -333,21 +374,27 @@ func runScenario(ctx context.Context, sc ScenarioSpec) *et.ExtensionTestResult {
 			}
 		}
 	case <-runCtx.Done():
-		// Timeout or cancellation: gracefully kill the process group.
+		// Timeout or cancellation: gracefully kill the process group. The
+		// first SIGTERM normally comes from cmd.Cancel (the watcher in
+		// os/exec); repeat it in case Cancel could not deliver it, giving
+		// scripts a chance to run their TERM/EXIT traps.
 		if cmd.Process != nil {
-			// Send SIGTERM to the process group, giving scripts a chance to clean up.
 			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
 
 			// Wait for graceful shutdown or force kill.
 			timer := time.NewTimer(gracefulKillDelay)
 			select {
 			case <-done:
-				// Process exited gracefully.
+				// Process exited gracefully. Completion of the group leader
+				// does not establish completion of its process group: a child
+				// that ignores SIGTERM can still be running, so reap any
+				// remaining group members.
 				timer.Stop()
+				_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 			case <-timer.C:
 				// Graceful shutdown timed out; force kill the process group.
 				_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-				<-done // wait for the forced termination
+				<-done // bounded by cmd.WaitDelay
 			}
 		}
 		res = et.ResultFailed
@@ -363,7 +410,7 @@ func result(sc ScenarioSpec, start, end time.Time, res et.Result, output, errMsg
 	r := &et.ExtensionTestResult{
 		Name:      sc.Name,
 		Lifecycle: lifecycle(sc.Lifecycle),
-		Duration:  int64(end.Sub(start)),
+		Duration:  end.Sub(start).Milliseconds(),
 		StartTime: &s,
 		EndTime:   &e,
 		Result:    res,
@@ -373,4 +420,14 @@ func result(sc ScenarioSpec, start, end time.Time, res et.Result, output, errMsg
 		r.Error = errMsg
 	}
 	return r
+}
+
+// expandTSDir substitutes the adapter-owned ${OTE__TS__DIR} placeholder with
+// the scenario's resolved test-suite directory.  No other $ expression is
+// touched: those belong to the child shell (see runScenario).
+func expandTSDir(s, tsDir string) string {
+	if tsDir == "" {
+		return s
+	}
+	return strings.ReplaceAll(s, "${OTE__TS__DIR}", tsDir)
 }

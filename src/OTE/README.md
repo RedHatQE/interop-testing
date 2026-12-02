@@ -53,14 +53,14 @@ one e.Extension per product (+ its suites)  ->  registry  ->  OTE CLI
 
 Three ideas:
 
-1. **Data, not code.** Tests live in JSON (`scenarios.json`), one directory per
-   product. Adding/removing a test is a JSON edit.
+1. **Data, not code.** Tests live in JSON, one `scenarios/<product>/<area>.json`
+   file per product and test area. Adding/removing a test is a JSON edit.
 2. **One generic adapter.** `pkg/adapter` turns any `ScenarioSpec` into an OTE
    spec whose `Run` execs `command` as a subprocess, mapping exit code →
    passed/failed and honoring skips/timeouts/env‑gating. No per‑product
    branching.
 3. **One binary, many components.** Each product is registered as its own OTE
-   **component** (`<product>:layered-product:<product>-tests`) with its own
+   **component** (`<product>:layered-product:interop-test`) with its own
    suites, so origin can target each independently.
 
 ---
@@ -110,7 +110,7 @@ component; the others require `--component`.
 
 | Component (`--component`)                     | Tests | Upstream reference                            |
 |-----------------------------------------------|-------|-----------------------------------------------|
-| `acm:layered-product:interop-test`  (default) | 17    | ACM / `RedHatQE`; OPP upgrade commands script |
+| `acm:layered-product:interop-test`  (default) | 16    | ACM / `RedHatQE`; OPP upgrade commands script |
 | `quay:layered-product:interop-test`           | 8     | `quay/quay` web Playwright e2e                |
 | `acs:layered-product:interop-test`            | 8     | `stackrox/stackrox` qa-tests-backend          |
 | `odf:layered-product:interop-test`            | 9     | `red-hat-storage/ocs-ci` (pytest)             |
@@ -138,7 +138,8 @@ A `ScenarioSpec`:
 | `product`        | string            | ✅       | Routes the spec to a component (`acm`,`quay`,`acs`,`odf`,`cnv`). → tag `product`.            |
 | `category`       | string            |          | Functional area. → tag `category`. **Convention:** use `--` separator (`acm--policy`, not `acm-policy`). |
 | `labels`         | []string          |          | Membership flags: scenario (`OPP`,`ACM-VIRT`), depth (`SMOKE`), product (`QUAY-E2E`, …).     |
-| `lifecycle`      | string            |          | `informing` (default here) or `blocking`.                                                     |
+| `lifecycle`      | string            |          | `informing` or `blocking`; the default is `blocking`. Unrecognized values are rejected at build time. |
+| `tags`           | map[string]string |          | Arbitrary extra key/value tags (e.g. `{"tier":"0","TestGroup":"…"}`). `product`/`category` are reserved and always win. |
 | `timeout`        | string            |          | Go duration, e.g. `"30m"`.                                                                    |
 | `include`        | string            |          | CEL env gate, e.g. `platform=="aws"`. Spec runs only when true.                              |
 | `command`        | []string          | ✅       | argv executed as a subprocess. `command[0]` is the binary.                                    |
@@ -146,7 +147,7 @@ A `ScenarioSpec`:
 | `workDir`        | string            |          | Working directory for the subprocess.                                                         |
 | `skipIfEnvUnset` | []string          |          | Skip the test if **any** listed env var is unset.                                            |
 
-Example (`acm/scenarios.json`):
+Example (`acm/upgrade.json`):
 
 ```json
 {
@@ -177,9 +178,17 @@ For each scenario it builds an `ExtensionTestSpec` whose `Run`/`RunParallel`:
 
 1. **Skips** if any `skipIfEnvUnset` var is missing → `skipped`.
 2. Applies `timeout` via `context.WithTimeout`.
-3. Execs `command` with `os.Environ()` + `env`, in `workDir`, capturing
+3. Expands the `${OTE__TS__DIR}` placeholder in `command` args and `workDir`
+   (and injects `OTE__TS__DIR` into the child environment).  No other `$`
+   expression is expanded by the adapter: shell constructs like
+   `${VAR:-default}` reach the child verbatim and are evaluated by the child
+   shell against `os.Environ()` + `env`, in `workDir`, capturing
    combined stdout/stderr into the result `Output`.
-4. Maps exit code: `0` → `passed`, non‑zero → `failed` (error recorded).
+4. Maps exit code: `0` → `passed`, `200` → `skipped`, any other non-zero →
+   `failed` (error recorded). `200` is the scenario skip signal; it is
+   deliberately outside the range shells and CLI tools use for their own
+   errors (bash exits 1/2/126/127/128+n), so a broken script is reported as
+   a failure, never as a skip.
 
 It also sets `Lifecycle`, `Timeout`, tags (`product`,`category`), `Labels`, and
 `Include` (env gating) from the JSON. Validation: `name`, `product`, and
@@ -268,11 +277,6 @@ binary — **do not set it globally**.
 Other targets: `make clean`, `make test` (runs the default suite),
 `make list`, `make validate` (info + list tests + list suites).
 
-> **Note:** `go.mod` currently has
-> `replace github.com/openshift-eng/openshift-tests-extension => ../../../`
-> so it builds against your local OTE checkout. For CI this must be dropped in
-> favor of a published pin (see [Remaining work](#remaining-work-to-be-productionci-ready)).
-
 ---
 
 ## Running & listing (CLI)
@@ -289,13 +293,13 @@ The binary speaks the standard OTE verbs: `info`, `list`, `run-suite`,
 ./ote--interop list suites --component quay:layered-product:interop-test
 ./ote--interop list tests  --component odf:layered-product:interop-test --output names
 
-# list tests selected by a suite's qualifier (e.g. smoke)
-./ote--interop list tests  --component acm:layered-product:interop-test --suite acm/smoke --output names
+# list tests selected by a suite (suite names come from `list suites`)
+./ote--interop list tests  --component acm:layered-product:interop-test --suite preset//acm//policy--smoke --output names
 
-# run a suite
-./ote--interop run-suite acm/gre                                        # default component (acm)
-./ote--interop run-suite quay/opp --component quay:layered-product:interop-test
-./ote--interop run-suite cnv/smoke --component cnv:layered-product:interop-test
+# run a suite (default component is acm)
+./ote--interop run-suite tag//acm//category//acm--gre
+./ote--interop run-suite preset//quay//opp --component quay:layered-product:interop-test
+./ote--interop run-suite label//SMOKE --component cnv:layered-product:interop-test
 
 # run a single test by exact name
 ./ote--interop run-test "[sig--acm--gre] ACM GRE harness is wired"
@@ -337,28 +341,35 @@ That's it — no Go changes if it reuses existing categories/labels/suites.
 ### Add a new label (e.g. tag Quay into the OPP bundle)
 
 1. Add the label string to the relevant scenarios' `labels` in their
-   `scenarios.json`.
-2. (Optional) add a suite in `main.go` to expose it by name
-   (`labels.exists(l, l=="OPP")`).
+   per-area JSON files. A `label//<name>` suite is auto-discovered at
+   runtime, so no registration is needed.
+2. (Optional) add a curated `preset//<product>//<name>` suite in `main.go`
+   when the label needs a hand-picked compound selection.
 3. `make build`.
 
-### Add a new functional area (category) + suite
+### Add a new functional area (category)
 
-1. Give the new tests a new `category` value in the JSON.
-2. Add a suite in `main.go`: `Qualifiers: []string{`tags["category"] == "<new>"`}`.
-3. `make build`.
+1. Give the new tests a new `category` value in the JSON (in their own
+   `<area>.json` file). A `tag//<product>//category//<new>` suite is
+   auto-discovered at runtime, so no registration is needed.
+2. `make build`.
 
 ### Add a whole new product
 
-1. Create `scenarios/<new>/scenarios.json` (scenarios with `"product":"<new>"`).
+1. Create `scenarios/<new>/<area>.json` files (scenarios with
+   `"product":"<new>"`).
 2. Add `<new>` to the `//go:embed` line in `scenarios/embed.go`.
-3. In `main.go`, register the extension and its suites:
+3. Add an entry to the `products` slice in `main.go`; the registration loop
+   builds the extension from it, so the new component gets the auto-discovered
+   tag and label suites plus whatever curated presets the entry lists:
    ```go
-   newExt := e.NewExtension("<new>", "layered-product", "<new>-tests")
-   newExt.AddSuite(e.Suite{Name: "<new>/e2e", Qualifiers: []string{`labels.exists(l, l=="<NEW>-E2E")`}})
-   // ...more suites...
-   newExt.AddSpecs(byProduct["<new>"])
-   registry.Register(newExt)
+   {
+       product: "<new>",
+       name:    "interop-test",
+       presets: []suite{
+           {name: "e2e", qualifiers: []string{`labels.exists(l, l == "<NEW>-E2E")`}},
+       },
+   },
    ```
 4. `make build`.
 
@@ -386,18 +397,18 @@ already be present on that image/pod — origin does not supply them.
 This project implements the OTE protocol and the scenario‑JSON model, but a few
 items from the `chaos-tests-extension` reference are not done yet:
 
-- [ ] **Drop the local `replace`** in `go.mod`; pin a published
-      `openshift-eng/openshift-tests-extension` version so the tree is
-      CI‑cloneable.
-- [ ] **`update` snapshots** — run `./ote--interop update` and commit the
-      generated `.openshift-tests-extension/*.json` integrity guards.
-- [ ] **Real runners** — scenario `command`s are placeholders
-      (`echo`/sample `oc`/`pnpm`/`roxctl`). Replace with the real upstream
-      invocations (Playwright, ocs-ci pytest, roxctl/qa-tests-backend, the ACM
-      upgrade script).
-- [ ] **CI packaging** — `../../image/container/Dockerfile.ci`, an `ote_wrapper.sh`, gzip the
-      binary, and the `openshift/release` ci-operator + Prow config.
-- [ ] **`OWNERS` / `LICENSE`** per the external‑repo conventions.
+- [x] **Published OTE pin** — `go.mod` pins a published
+      `openshift-eng/openshift-tests-extension` version (no local `replace`).
+- [x] **`update` snapshots** — the generated
+      `.openshift-tests-extension/*.json` integrity guards are committed.
+- [ ] **Real runners** — the Quay/ACS/ODF registry, ACM policy-set deployment
+      and ACS app-deployment scenarios run real `ote.sh` scripts; the
+      remaining `command`s are placeholders (`echo`/sample `oc`/`pnpm`/
+      `roxctl`). Replace those with the real upstream invocations.
+- [x] **CI packaging** — `image/container/Dockerfile.ci` builds the image
+      from the repository-root context; the `openshift/release` ci-operator +
+      Prow wiring is tracked separately.
+- [x] **`OWNERS`** per the external‑repo conventions.
 
 ---
 
@@ -406,9 +417,9 @@ items from the `chaos-tests-extension` reference are not done yet:
 ```bash
 make build                                   # build ./ote--interop
 ./ote--interop list components               # 5 components
-./ote--interop run-suite acm/smoke           # default component = acm
-./ote--interop run-suite cnv/vm   --component cnv:layered-product:interop-test
-./ote--interop list tests --suite acm/opp --component acm:layered-product:interop-test --output names
+./ote--interop run-suite label//SMOKE                                      # default component = acm
+./ote--interop run-suite tag//cnv//category//cnv--vm --component cnv:layered-product:interop-test
+./ote--interop list tests --suite preset//acm//opp --component acm:layered-product:interop-test --output names
 ```
 
 | Thing | Where |

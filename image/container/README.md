@@ -7,8 +7,9 @@ Production container image for the ote--interop binary.
 ### Build
 
 ```bash
-# From repository root
-docker build -f image/container/Dockerfile.ci -t ote-interop:latest src/OTE
+# From repository root (the build context is the repository root, so the
+# Dockerfile can copy src/OTE and stay under image/container)
+docker build -f image/container/Dockerfile.ci -t ote-interop:latest .
 ```
 
 ### Run
@@ -20,8 +21,11 @@ docker run --rm ote-interop:latest list components
 # List tests
 docker run --rm ote-interop:latest list tests --output names
 
-# Run with kubeconfig (mount volume)
+# Run with kubeconfig (mount volume).  The image runs as UID 1001, and a
+# kubeconfig owned by the invoking user with mode 0600 is not readable by
+# that UID, so run with the file owner's UID (keeping the mount read-only).
 docker run --rm \
+  --user "$(id -u):$(id -g)" \
   -v ~/.kube/config:/tmp/kubeconfig:ro \
   -e KUBECONFIG=/tmp/kubeconfig \
   ote-interop:latest run-suite preset//acm//opp
@@ -35,12 +39,15 @@ docker run --rm \
 
 ### For CI
 
-The image is built in openshift/release via ci-operator:
+The image is built in openshift/release via ci-operator.  The build context
+is the repository root: ci-operator stages `context_dir` and resolves
+`dockerfile_path` within it, so a `../../image/container/...` path outside
+the staged tree cannot build.
 
 ```yaml
 images:
-- context_dir: src/OTE
-  dockerfile_path: ../../image/container/Dockerfile.ci
+- context_dir: .
+  dockerfile_path: image/container/Dockerfile.ci
   to: ote-interop
 ```
 

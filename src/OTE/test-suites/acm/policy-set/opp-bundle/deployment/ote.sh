@@ -134,13 +134,16 @@ _propagate_junit () {
     cp "${junitFile}" "${SHARED_DIR}/" || true
 }
 
-# Load ExitTrap library for JUnit XML post-processing at script level
+# Load ExitTrap library for JUnit XML post-processing at script level.
+# The URL is pinned to a commit, not a moving branch: this code runs in a
+# shell with cluster credentials, so an unreviewed push to the library's
+# main branch must not change this step's behavior.
 # (must be loaded before trap can fire to avoid secondary errors).
 eval "$(
     typeset -a _fURL=()
     type -t wget 1>/dev/null && _fURL=(wget -nv -O-) || _fURL=(curl -fsSL)
     "${_fURL[@]}" \
-        https://raw.githubusercontent.com/RedHatQE/OpenShift-LP-QE--Tools/refs/heads/main/libs/bash/ci-operator/interop/common/ExitTrap--PostProcessPrep.sh
+        https://raw.githubusercontent.com/RedHatQE/OpenShift-LP-QE--Tools/2420b542141e9009f29ce02551244ebc43ed7060/libs/bash/ci-operator/interop/common/ExitTrap--PostProcessPrep.sh
 )"
 
 # Post-process the JUnit XML for Component Readiness routing.  This runs from
@@ -184,6 +187,15 @@ rm -rf /tmp/policy-collection
 git clone --depth 1 https://github.com/stolostron/policy-collection.git
 
 cd policy-collection/deploy/
+
+# Optional step inputs: default them so the script also runs under `set -u`
+# when the step ref or a local run leaves them unset (local runs set only
+# OTE__TS__DIR and KUBECONFIG per the README); without the defaults bash
+# stops at the first reference with "unbound variable", before any row is
+# recorded.
+: "${LPC_LP_OPP__QUAY__OPERATOR_CHANNEL:=}"
+: "${LPC_LP_OPP__ODF__OPERATOR_CHANNEL:=}"
+: "${LPC_LP_OPP__ACM_PS__SKIP_POLICIES:=}"
 
 # Channel overrides are applied to the deployed OLM Subscription objects
 # in-cluster (see PinSubscriptionChannel below).  Patching the local clone
@@ -238,7 +250,7 @@ typeset -i policyGateStart=0
 policyGateStart=$(date +%s)
 typeset policyCountJson=''
 typeset -i policyCountRc=0
-until policyCountJson="$(oc get policies -n policies -o jsonpath-as-json='{.items[*].metadata.name}' | jq 'length')" || policyCountRc=$?; (( policyCountRc != 0 )) && { printf '%s\n' "Error: failed to query policies (rc=${policyCountRc})" >&2; RecordResult "failed-policies-query" "failed" "oc get policies query failed with exit code ${policyCountRc}" "$(( $(date +%s) - policyGateStart ))"; exit 1; }; (( policyCountJson >= expectedMinPolicies )); do
+until policyCountJson="$(oc get policies -n policies --request-timeout=60s -o jsonpath-as-json='{.items[*].metadata.name}' | jq 'length')" || policyCountRc=$?; (( policyCountRc != 0 )) && { printf '%s\n' "Error: failed to query policies (rc=${policyCountRc})" >&2; RecordResult "openshift-plus-policy-set-deployed" "failed" "oc get policies query failed with exit code ${policyCountRc}; the policy set state is unknown" "$(( $(date +%s) - policyGateStart ))"; exit 1; }; (( policyCountJson >= expectedMinPolicies )); do
   ((SECONDS > pollDeadline)) && {
     printf '%s\n' "Error: fewer than ${expectedMinPolicies} policies after 10 minutes" >&2
     RecordResult "openshift-plus-policy-set-deployed" "failed" "Fewer than ${expectedMinPolicies} policies in namespace policies after 10 minutes" "$(( $(date +%s) - policyGateStart ))"
@@ -442,6 +454,28 @@ typeset -i compliancePollIntervalSeconds=30
 typeset complianceStableSet=''
 typeset -i complianceStableCount=0
 
+# Request timeout for the compliance phase's blocking reads: capped by the
+# time the step budget has left (minus a reserve so the EXIT trap can still
+# write the JUnit report), with a floor and a ceiling so a nearly-spent
+# budget still gets a usable timeout.  Without it an API that stops
+# responding can hold a read past the pod deadline, and the report is never
+# written.
+typeset -i reportReserveSeconds=120
+typeset -i minRequestTimeoutSeconds=30
+typeset -i maxRequestTimeoutSeconds=300
+OcRequestTimeout () {
+  typeset -i now=0 timeout=0
+  now=$(date +%s)
+  timeout=$(( stepDeadline - now - reportReserveSeconds ))
+  if (( timeout > maxRequestTimeoutSeconds )); then
+    timeout="${maxRequestTimeoutSeconds}"
+  fi
+  if (( timeout < minRequestTimeoutSeconds )); then
+    timeout="${minRequestTimeoutSeconds}"
+  fi
+  printf '%ds' "${timeout}"
+}
+
 # Read the policy name set, sorted so that two reads compare equal
 # regardless of the order the API returns list items in.  A read that fails
 # is not an unchanged set, so it returns non-zero instead of printing an
@@ -449,7 +483,7 @@ typeset -i complianceStableCount=0
 PolicyNameSet () {
   typeset namesJson=''
   typeset -i namesRc=0
-  namesJson="$(oc get policies -n policies -o jsonpath-as-json='{.items[*].metadata.name}')" || namesRc=$?
+  namesJson="$(oc get policies -n policies --request-timeout="$(OcRequestTimeout)" -o jsonpath-as-json='{.items[*].metadata.name}')" || namesRc=$?
   if (( namesRc != 0 )) || [[ -z "${namesJson}" ]]; then
     printf '[%s] ERROR: failed to read the policy name set (rc=%d)\n' \
       "$(date -u +%FT%TZ)" "${namesRc}" >&2
@@ -463,7 +497,7 @@ PolicyNameSet () {
 PolicyCount () {
   typeset countJson=''
   typeset -i countRc=0
-  countJson="$(oc get policies -n policies -o jsonpath-as-json='{.items[*].metadata.name}' | jq 'length')" || countRc=$?
+  countJson="$(oc get policies -n policies --request-timeout="$(OcRequestTimeout)" -o jsonpath-as-json='{.items[*].metadata.name}' | jq 'length')" || countRc=$?
   if (( countRc != 0 )) || [[ -z "${countJson}" ]]; then
     return 1
   fi
@@ -516,6 +550,36 @@ ReadStablePolicySet () {
   return 0
 }
 
+# The openshift-plus generator declares exactly two PolicySets
+# (openshift-plus-hub and openshift-plus-clusters); their objects are part
+# of the applied bundle and must exist before the compliance result is
+# accepted.  Policies can be applied, and be compliant, before either
+# PolicySet object is created, and the membership reads then succeed with an
+# empty list: without this requirement the row would pass with no
+# bundle-membership coverage at all.  A missing PolicySet is a deployment
+# gap, deliberately kept apart from explicit policy skips.
+typeset -a requiredPolicySetsArr=( openshift-plus-hub openshift-plus-clusters )
+
+# Names of the required openshift-plus PolicySets that are absent from the
+# namespace.  A failed read returns 2 instead of reading as "all present".
+RequiredPolicySetsMissing () {
+  typeset setsList=''
+  typeset -i listRc=0
+  setsList="$(oc get policysets.policy.open-cluster-management.io -n policies --request-timeout="$(OcRequestTimeout)" -o name)" || listRc=$?
+  if (( listRc != 0 )); then
+    return 2
+  fi
+  typeset missing=''
+  typeset s=''
+  for s in "${requiredPolicySetsArr[@]}"; do
+    if ! grep -qx "policyset.policy.open-cluster-management.io/${s}" <<< "${setsList}"; then
+      missing+="${s} "
+    fi
+  done
+  printf '%s' "${missing% }"
+  [[ -z "${missing}" ]]
+}
+
 # Count-based gates cannot see a bundle that stalls below its final size, so
 # the expected membership comes from the applied PolicySets: every policy a
 # PolicySet lists has to be present before compliance is accepted.  The list
@@ -525,12 +589,14 @@ ReadStablePolicySet () {
 # stall-below-final-size race.
 ExpectedPolicyNames () {
   typeset setsJson=''
-  setsJson="$(oc get policysets.policy.open-cluster-management.io -n policies -o json)" || return 1
+  setsJson="$(oc get policysets.policy.open-cluster-management.io -n policies --request-timeout="$(OcRequestTimeout)" -o json)" || return 1
   if [[ -z "${setsJson}" ]]; then
     return 1
   fi
-  printf '%s' "${setsJson}" | jq -r '
-    [ .items[]?.spec.policies[]?
+  printf '%s' "${setsJson}" | jq -r --argjson sets "$(printf '%s\n' "${requiredPolicySetsArr[@]}" | jq -R . | jq -s .)" '
+    [ .items[]?
+      | select(.metadata.name as $n | $sets | index($n))
+      | .spec.policies[]?
       | if type == "string"
           then .
           else (select(.kind == "Policy")
@@ -572,18 +638,23 @@ ExpectedPolicyNamesRetry () {
 
 # Membership the observed set is missing: expected names (minus the skip list)
 # that the observed set does not carry.  Both lists are passed as arguments
-# and compared as sorted name sets.
+# and compared as sorted name sets.  A failed filter or comparison returns 2:
+# only a successful comparison whose result is empty may let the row pass.
 MissingExpectedPolicies () {
   typeset expectedRaw="${1}"
   typeset observedRaw="${2}"
   typeset expectedFiltered=''
-  expectedFiltered="$(printf '%s\n' "${expectedRaw}" | sed 's|^|policy/|' | FilterSkippedPolicies | sed 's|^policy/||')" || expectedFiltered=''
+  if ! expectedFiltered="$(printf '%s\n' "${expectedRaw}" | sed 's|^|policy/|' | FilterSkippedPolicies | sed 's|^policy/||')"; then
+    return 2
+  fi
   if [[ -z "${expectedFiltered}" ]]; then
     return 0
   fi
-  LC_ALL=C comm -23 \
+  if ! LC_ALL=C comm -23 \
     <(printf '%s\n' "${expectedFiltered}" | LC_ALL=C sort) \
-    <(printf '%s\n' "${observedRaw}" | LC_ALL=C sort) | sed '/^$/d'
+    <(printf '%s\n' "${observedRaw}" | LC_ALL=C sort) | sed '/^$/d'; then
+    return 2
+  fi
 }
 
 typeset -i policyCount=0
@@ -659,27 +730,27 @@ while :; do
   complianceAllSkipped=false
 
   if (( ${#skipPoliciesArr[@]} > 0 )); then
-    # Fetch the full policy list first: fail hard if oc cannot reach the cluster
-    typeset policyList=""
-    policyList="$(oc get policies -n policies -o name)" || {
-      printf '[%s] ERROR: failed to list policies in namespace "policies"\n' \
-        "$(date -u +%FT%TZ)" >&2
-      RecordResult "policies-compliant" "failed" "Failed to list policies in namespace policies" "$(( $(date +%s) - complianceStart ))"
-      exit 1
-    }
+    # Build the wait arguments from the same snapshot the comparison uses
+    # (prevSet): fetching a second policy list here would let a policy that
+    # is replaced between the two reads be waited on under one name and
+    # compared under another, and the row could pass on evidence the wait
+    # never collected.
     typeset -a applyPoliciesArr=()
-    mapfile -t applyPoliciesArr < <(printf '%s\n' "${policyList}" | FilterSkippedPolicies)
+    mapfile -t applyPoliciesArr < <(printf '%s\n' "${prevSet}" | sed 's|^|policy/|' | FilterSkippedPolicies)
 
     if (( ${#applyPoliciesArr[@]} > 0 )); then
       : "Waiting for ${#applyPoliciesArr[@]} non-skipped polic(ies) to become Compliant…"
       if ! oc wait -n policies \
         --for jsonpath='{.status.compliant}'=Compliant \
+        --request-timeout=60s \
         --timeout=40m "${applyPoliciesArr[@]}"; then
         printf '%s\n' "Non-skipped policies failed to become compliant:" >&2
         RecordResult "policies-compliant" "failed" "Non-skipped policies failed to become compliant within 40 minutes${complianceSkipNote}" "$(( $(date +%s) - complianceStart ))"
-        oc get policies -n policies --ignore-not-found | FilterSkippedPolicies
-        oc get policies -n policies --ignore-not-found -o yaml
-        oc describe policies -n policies
+        # Diagnostics are request-bounded so a failed wait still leaves the
+        # step budget time for the EXIT trap to write the JUnit report.
+        oc get policies -n policies --request-timeout=30s --ignore-not-found | FilterSkippedPolicies
+        oc get policies -n policies --request-timeout=30s --ignore-not-found -o yaml
+        oc describe policies -n policies --request-timeout=30s
         exit 1
       fi
     else
@@ -690,12 +761,15 @@ while :; do
     : "No policies to skip: waiting for ALL policies to become Compliant…"
     if ! oc wait policies --all -n policies \
       --for jsonpath='{.status.compliant}'=Compliant \
+      --request-timeout=60s \
       --timeout=40m; then
       printf '%s\n' "Policies failed to become compliant:" >&2
       RecordResult "policies-compliant" "failed" "Policies failed to become compliant within 40 minutes" "$(( $(date +%s) - complianceStart ))"
-      oc get policies -n policies --ignore-not-found
-      oc get policies -n policies --ignore-not-found -o yaml
-      oc describe policies -n policies
+      # Diagnostics are request-bounded so a failed wait still leaves the
+      # step budget time for the EXIT trap to write the JUnit report.
+      oc get policies -n policies --request-timeout=30s --ignore-not-found
+      oc get policies -n policies --request-timeout=30s --ignore-not-found -o yaml
+      oc describe policies -n policies --request-timeout=30s
       exit 1
     fi
   fi
@@ -736,6 +810,23 @@ while :; do
     continue
   fi
   policyCount="${complianceStableCount}"
+  # Recheck compliance on the final snapshot: the wait above only proves the
+  # state at the time it ran, so a policy deleted and recreated under the
+  # same name (same name set, new object) could otherwise reuse the pass's
+  # evidence while being noncompliant now.  The recheck is a bounded wait
+  # over the stable set itself; a failure re-runs the compliance wait.
+  typeset -a recheckPoliciesArr=()
+  mapfile -t recheckPoliciesArr < <(printf '%s\n' "${complianceStableSet}" | sed 's|^|policy/|' | FilterSkippedPolicies)
+  if (( ${#recheckPoliciesArr[@]} > 0 )); then
+    if ! oc wait -n policies \
+      --for jsonpath='{.status.compliant}'=Compliant \
+      --request-timeout=60s \
+      --timeout=5m "${recheckPoliciesArr[@]}"; then
+      : "The final snapshot is not compliant; re-running the compliance wait"
+      policyCount="${complianceStableCount}"
+      continue
+    fi
+  fi
   # The membership the coverage check uses was read before the pass, so a
   # PolicySet applied during the pass is not in it: its policies could stay
   # absent through the stability window and the row would be accepted with them
@@ -750,9 +841,34 @@ while :; do
     continue
   fi
   # The gate is complete only when the set is stable, covers the names the
-  # pass covered, and carries every policy the applied PolicySets list.
+  # pass covered, is compliant on the final snapshot, and carries every
+  # policy the applied PolicySets list.  A failed comparison must not read
+  # as complete coverage: only a successful comparison with an empty result
+  # may let the row pass.
+  # Both openshift-plus PolicySet objects must exist regardless of what the
+  # membership read returned: policies can be applied before the PolicySets
+  # are created, and a membership built from a partial PolicySet list would
+  # otherwise pass the row without full bundle coverage.
+  typeset -i requiredSetsRc=0
+  typeset missingRequiredSets=''
+  missingRequiredSets="$(RequiredPolicySetsMissing)" || requiredSetsRc=$?
+  if (( requiredSetsRc == 2 )); then
+    RecordResult "policies-compliant" "failed" "Could not read the PolicySet objects to verify the openshift-plus bundle membership${complianceSkipNote}" "$(( $(date +%s) - complianceStart ))"
+    exit 1
+  fi
+  if [[ -n "${missingRequiredSets}" ]]; then
+    : "openshift-plus PolicySet objects still absent (${missingRequiredSets}); re-running the compliance wait"
+    missingExpectedNote="; the set stayed stable without the openshift-plus PolicySet objects: ${missingRequiredSets}"
+    policyCount="${complianceStableCount}"
+    continue
+  fi
   typeset missingPolicies=''
-  missingPolicies="$(MissingExpectedPolicies "${expectedPolicies}" "${complianceStableSet}")" || missingPolicies=''
+  typeset -i missingRc=0
+  missingPolicies="$(MissingExpectedPolicies "${expectedPolicies}" "${complianceStableSet}")" || missingRc=$?
+  if (( missingRc == 2 )); then
+    RecordResult "policies-compliant" "failed" "The PolicySet membership comparison failed; only a successful comparison with no missing policies may pass${complianceSkipNote}" "$(( $(date +%s) - complianceStart ))"
+    exit 1
+  fi
   if [[ -n "${missingPolicies}" ]]; then
     : "Policy set stable at ${complianceStableCount} policies but incomplete: $(printf '%s\n' "${missingPolicies}" | wc -l) expected polic(ies) absent ($(printf '%s' "${missingPolicies}" | tr '\n' ' ')); re-running the compliance wait"
     missingExpectedNote="; the set stayed stable at ${complianceStableCount} policies without $(printf '%s\n' "${missingPolicies}" | wc -l) expected polic(ies): $(printf '%s' "${missingPolicies}" | tr '\n' ' ')"
@@ -762,13 +878,13 @@ while :; do
   if [[ -n "${expectedPolicies}" ]]; then
     complianceStabilityNote="${policyCount} policies, same name set as the compliance pass, expected PolicySet membership covered, unchanged across ${compliancePollTarget} consecutive ${compliancePollIntervalSeconds}s polls"
   else
-    # The read succeeded and listed no PolicySets: some bundles deliver policies
-    # without a PolicySet, and this is where the membership signal is simply
-    # absent. The note says so instead of claiming a coverage that did not
-    # happen; a read that failed already failed the row above.
-    complianceStabilityNote="${policyCount} policies, same name set as the compliance pass, unchanged across ${compliancePollTarget} consecutive ${compliancePollIntervalSeconds}s polls, no PolicySet objects to compare against"
-    printf '[%s] WARNING: no PolicySet objects in namespace policies; the compliance pass rests on the count and stability evidence only\n' \
-      "$(date -u +%FT%TZ)" >&2
+    # The read succeeded and listed no policies.  The required-PolicySet
+    # existence was already verified above (both objects exist), so an empty
+    # membership means the PolicySets exist but list nothing: a generation
+    # gap that cannot be accepted, kept apart from the explicit policy skip
+    # list.
+    RecordResult "policies-compliant" "failed" "The openshift-plus PolicySets exist but list no policies; the bundle membership cannot be verified${complianceSkipNote}" "$(( $(date +%s) - complianceStart ))"
+    exit 1
   fi
   break
 done

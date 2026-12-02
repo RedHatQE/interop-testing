@@ -18,6 +18,7 @@ _opp_cleanup() {
   # success and the failure path alike.
   rm -f /tmp/quay-auth.json /tmp/quay-cookies.txt "${acsPassFile:-/tmp/acs-admin-password}" /tmp/acs-ingress-ca.crt /tmp/acs-central-ca.crt
   rm -rf /tmp/quay-ca-candidates
+  rm -rf /tmp/quay-skopeo-cert-dir /tmp/quay-pull-verify
   # Scrub credentials before copying
   sed -i -E \
     -e 's/(password|token|secret|key|credential)=[^ ]*/\1=REDACTED/gi' \
@@ -41,8 +42,8 @@ _opp_trap_handler() {
   set +e
   _opp_cleanup "${exitCode}"
   type -t GenerateJunit >/dev/null && GenerateJunit
-  type -t _propagate_junit >/dev/null && _propagate_junit
   type -t PostProcessJunit >/dev/null && PostProcessJunit
+  type -t _propagate_junit >/dev/null && _propagate_junit
   true
 }
 trap '_opp_trap_handler' EXIT
@@ -154,18 +155,37 @@ EOF
 
 # shellcheck disable=SC2317
 _propagate_junit () {
+    # Fallback only, run after PostProcessJunit: a successful
+    # ExitTrap--PostProcessPrep merge already wrote the root-level report
+    # into SHARED_DIR, and CI Operator shares root-level files only (a
+    # junit/ subdirectory would never reach the downstream step).  When the
+    # merged report is absent, copy this suite's raw report to the root so
+    # the step still reports.
     [[ -n "${SHARED_DIR:-}" ]] || return 0
-    mkdir -p "${SHARED_DIR}/junit"
-    find "${ARTIFACT_DIR:-}" -name '*.xml' -exec cp {} "${SHARED_DIR}/junit/" \; || true
+    typeset mergedReport='junit--interop-quay-smoke-acs-odf-registry.xml'
+    if [[ -f "${SHARED_DIR}/${mergedReport}" ]]; then
+        return 0
+    fi
+    if [[ -f "${ARTIFACT_DIR:-}/${mergedReport}" ]]; then
+        cp "${ARTIFACT_DIR}/${mergedReport}" "${SHARED_DIR}/" || true
+        return 0
+    fi
+    if [[ -f "${junitFile}" ]]; then
+        cp "${junitFile}" "${SHARED_DIR}/" || true
+    fi
+    true
 }
 
-# Load ExitTrap library for JUnit XML post-processing at script level
+# Load ExitTrap library for JUnit XML post-processing at script level.
+# The URL is pinned to a commit, not a moving branch: this code runs in a
+# shell with cluster credentials, so an unreviewed push to the library's
+# main branch must not change this step's behavior.
 # (must be loaded before trap can fire to avoid secondary errors).
 eval "$(
     typeset -a _fURL=()
     type -t wget 1>/dev/null && _fURL=(wget -nv -O-) || _fURL=(curl -fsSL)
     "${_fURL[@]}" \
-        https://raw.githubusercontent.com/RedHatQE/OpenShift-LP-QE--Tools/refs/heads/main/libs/bash/ci-operator/interop/common/ExitTrap--PostProcessPrep.sh
+        https://raw.githubusercontent.com/RedHatQE/OpenShift-LP-QE--Tools/2420b542141e9009f29ce02551244ebc43ed7060/libs/bash/ci-operator/interop/common/ExitTrap--PostProcessPrep.sh
 )"
 
 # Post-process the JUnit XML for Component Readiness routing.  Guarded on
@@ -301,6 +321,25 @@ print(json.dumps({'username': 'quayadmin', 'password': sys.stdin.read().strip(),
             QUAY_PASSWORD="${initPassword}"
             authOk=true
             echo "INFO: Quay admin user initialized via /api/v1/user/initialize" >&2
+            # Persist the generated credential as the quayadmin secret, so a
+            # re-run against the same cluster finds it: the initialize
+            # endpoint refuses once the Quay database is no longer empty, and
+            # without the secret the re-run would fail credential retrieval.
+            # The values reach oc through stdin (never argv), and xtrace is
+            # already off for this whole credential flow.
+            ( QUAY_TOKEN="${QUAY_TOKEN}" QUAY_PASSWORD="${QUAY_PASSWORD}" QUAY_NS="${QUAY_NS}" python3 -c "
+import base64, json, os
+print(json.dumps({
+    'apiVersion': 'v1',
+    'kind': 'Secret',
+    'metadata': {'name': 'quayadmin', 'namespace': os.environ['QUAY_NS']},
+    'type': 'Opaque',
+    'data': {
+        'token': base64.b64encode(os.environ['QUAY_TOKEN'].encode()).decode(),
+        'password': base64.b64encode(os.environ['QUAY_PASSWORD'].encode()).decode(),
+    }}))
+" | oc create -f - ) >/dev/null 2>&1 || \
+                echo "WARNING: could not persist the quayadmin credential as a secret; a re-run against this cluster may fail credential retrieval" >&2
         fi
     fi
 
@@ -326,6 +365,12 @@ print(json.dumps({'username': 'quayadmin', 'password': sys.stdin.read().strip(),
 typeset quayCaFile=''
 typeset -a quayTlsOpts=()
 typeset quayCaDir='/tmp/quay-ca-candidates'
+# skopeo cert directory for the push and pull-back: --dest-cert-dir and
+# --src-cert-dir ADD this CA to the system trust pool for the endpoint, where
+# SSL_CERT_FILE would REPLACE the system trust store entirely and break the
+# pull from registry.access.redhat.com on any cluster whose Quay serves a
+# private CA.
+typeset quaySkopeoCertDir='/tmp/quay-skopeo-cert-dir'
 
 function ResolveQuayTlsTrust () {
     rm -rf "${quayCaDir}"
@@ -426,6 +471,12 @@ for s in items:
         return 1
     fi
     quayTlsOpts=( --cacert "${quayCaFile}" )
+    rm -rf "${quaySkopeoCertDir}"
+    mkdir -p "${quaySkopeoCertDir}"
+    # The file name must carry a .crt suffix: containers/image loads a
+    # --dest-cert-dir/--src-cert-dir directory by suffix (*.crt = root CA,
+    # *.cert/*.key = client credentials) and ignores anything else.
+    cp "${quayCaFile}" "${quaySkopeoCertDir}/quay-ca.crt"
     : "INFO: Quay route TLS verified against ${quayCaFile}"
     return 0
 }
@@ -634,7 +685,8 @@ function RunPushPull () {
       printf '{"auths":{"%s":{"auth":"%s"}}}\n' "${QUAY_HOST}" "${registryAuth}" >"${authFile}"
     true )
 
-    if ! SSL_CERT_FILE="${quayCaFile}" skopeo copy --dest-tls-verify=true \
+    if ! skopeo copy --dest-tls-verify=true \
+        --dest-cert-dir="${quaySkopeoCertDir}" \
         --dest-authfile="${authFile}" \
         docker://registry.access.redhat.com/ubi9-minimal:latest \
         "docker://${pushTarget}" 2>&1; then
@@ -649,7 +701,8 @@ function RunPushPull () {
     # still pass.  Copy the image into a local dir transport instead.
     typeset pullDir='/tmp/quay-pull-verify'
     rm -rf "${pullDir}"
-    if ! SSL_CERT_FILE="${quayCaFile}" skopeo copy --src-tls-verify=true \
+    if ! skopeo copy --src-tls-verify=true \
+        --src-cert-dir="${quaySkopeoCertDir}" \
         --src-authfile="${authFile}" \
         "docker://${pushTarget}" \
         "dir:${pullDir}"; then
@@ -673,7 +726,14 @@ function RunOdfStorageCheck () {
 
     # Both readiness checks below are waits, not samples: a fresh ODF install
     # answers the first query long before NooBaa reports Ready or the Quay OBC
-    # binds.
+    # binds.  The NooBaa CR can still be under creation on a fresh install, and
+    # a plain condition wait fails fast on NotFound (Best Practices), so await
+    # its creation first.
+    if ! oc wait noobaa/noobaa -n openshift-storage --for=create --timeout=2m; then
+        elapsed=$(( $(date +%s) - start ))
+        RecordResult "${testName}" "failed" "NooBaa noobaa object not found in namespace openshift-storage within 2 minutes" "${elapsed}"
+        return 1
+    fi
     if ! oc wait noobaa/noobaa -n openshift-storage \
         --for=jsonpath='{.status.phase}'=Ready --timeout=10m; then
         typeset noobaaPhase=''
@@ -691,18 +751,30 @@ function RunOdfStorageCheck () {
         return 1
     fi
 
-    # Helper exit codes are branched on: 1 is the expected "no matching
-    # claim", anything else is a broken helper and must not read as absence.
-    # The claim has to belong to the discovered QuayRegistry: another
-    # registry's claim in the same namespace would otherwise be waited on and
-    # reported as this registry's ODF integration.
-    typeset quayObc=''
+    # Helper exit codes are branched on: 0 is "claim picked", 1 is the
+    # expected "no matching claim", 2 is a broken helper (parse failure) and
+    # must not read as absence.  The helper's stderr stays out of the picked
+    # name: stdout is consumed as a resource name only on success and is
+    # validated before it reaches `oc wait`.
+    # The claim has to belong to the discovered QuayRegistry: a claim whose
+    # owner reference names another QuayRegistry is never picked, and the
+    # name-prefix fallback applies only to claims without a QuayRegistry
+    # owner reference (otherwise another registry's claim in the same
+    # namespace would be waited on and reported as this registry's ODF
+    # integration).
+    typeset quayObc='' obcPickErr=''
     typeset -i obcPickRc=0
+    typeset obcErrFile=''
+    obcErrFile="$(mktemp /tmp/ote-obc-pick.XXXXXX)"
     quayObc=$(printf '%s' "${obcJson}" | \
         python3 -c "
-import sys, json, os
+import sys, json, os, traceback
 registry = os.environ.get('QUAY_REGISTRY', '')
-data = json.load(sys.stdin)
+try:
+    data = json.load(sys.stdin)
+except Exception:
+    traceback.print_exc()
+    sys.exit(2)
 owned = []
 hinted = []
 for item in data.get('items', []):
@@ -713,25 +785,36 @@ for item in data.get('items', []):
     refs = [r for r in (meta.get('ownerReferences') or [])
             if r.get('kind') == 'QuayRegistry']
     bound = ((item.get('status') or {}).get('phase') == 'Bound')
-    if any(r.get('name') == registry for r in refs if registry):
-        owned.append((0 if bound else 1, name))
+    if refs:
+        # An owner reference decides ownership outright: only the registry
+        # it names may pick the claim, a name prefix never overrides it.
+        if registry and any(r.get('name') == registry for r in refs):
+            owned.append((0 if bound else 1, name))
     elif registry and name.startswith(registry + '-'):
+        # No owner reference: the name prefix is the only hint.
         hinted.append((0 if bound else 1, name))
 pick = sorted(owned) or sorted(hinted)
 if pick:
     print(pick[0][1])
     sys.exit(0)
 sys.exit(1)
-" 2>&1) || obcPickRc=$?
+" 2>"${obcErrFile}") || obcPickRc=$?
+    obcPickErr="$(cat "${obcErrFile}" 2>/dev/null || true)"
+    rm -f "${obcErrFile}"
 
-    if (( obcPickRc != 0 && obcPickRc != 1 )); then
+    if (( obcPickRc == 2 )); then
         elapsed=$(( $(date +%s) - start ))
-        RecordResult "${testName}" "failed" "Could not select a Quay ObjectBucketClaim in namespace ${QUAY_NS} (helper exited ${obcPickRc}: ${quayObc})" "${elapsed}"
+        RecordResult "${testName}" "failed" "Could not select a Quay ObjectBucketClaim in namespace ${QUAY_NS} (helper error: ${obcPickErr:-<no stderr>})" "${elapsed}"
         return 1
     fi
-    if [[ -z "${quayObc}" ]]; then
+    if (( obcPickRc != 0 )); then
         elapsed=$(( $(date +%s) - start ))
         RecordResult "${testName}" "failed" "No ObjectBucketClaim found in Quay namespace ${QUAY_NS}" "${elapsed}"
+        return 1
+    fi
+    if [[ ! "${quayObc}" =~ ^[A-Za-z0-9._-]+$ ]]; then
+        elapsed=$(( $(date +%s) - start ))
+        RecordResult "${testName}" "failed" "The selected ObjectBucketClaim name is not a valid resource name: ${quayObc}" "${elapsed}"
         return 1
     fi
 
@@ -752,29 +835,42 @@ sys.exit(1)
         return 1
     fi
 
-    typeset obName=''
+    typeset obName='' obPickErr=''
     typeset -i obPickRc=0
+    typeset obErrFile=''
+    obErrFile="$(mktemp /tmp/ote-ob-pick.XXXXXX)"
     obName=$(printf '%s' "${obJson}" | \
         python3 -c "
-import sys, json
+import sys, json, traceback
 obc_name, obc_ns = sys.argv[1], sys.argv[2]
-data = json.load(sys.stdin)
+try:
+    data = json.load(sys.stdin)
+except Exception:
+    traceback.print_exc()
+    sys.exit(2)
 for item in data.get('items', []):
     ref = item.get('spec', {}).get('claimRef', {})
     if ref.get('name') == obc_name and ref.get('namespace') == obc_ns:
         print(item['metadata']['name'])
         sys.exit(0)
 sys.exit(1)
-" "${quayObc}" "${QUAY_NS}" 2>&1) || obPickRc=$?
+" "${quayObc}" "${QUAY_NS}" 2>"${obErrFile}") || obPickRc=$?
+    obPickErr="$(cat "${obErrFile}" 2>/dev/null || true)"
+    rm -f "${obErrFile}"
 
-    if (( obPickRc != 0 && obPickRc != 1 )); then
+    if (( obPickRc == 2 )); then
         elapsed=$(( $(date +%s) - start ))
-        RecordResult "${testName}" "failed" "Could not resolve the ObjectBucket for Quay OBC ${quayObc} (helper exited ${obPickRc}: ${obName})" "${elapsed}"
+        RecordResult "${testName}" "failed" "Could not resolve the ObjectBucket for Quay OBC ${quayObc} (helper error: ${obPickErr:-<no stderr>})" "${elapsed}"
         return 1
     fi
-    if [[ -z "${obName}" ]]; then
+    if (( obPickRc != 0 )); then
         elapsed=$(( $(date +%s) - start ))
         RecordResult "${testName}" "failed" "No ObjectBucket found for Quay OBC ${quayObc}" "${elapsed}"
+        return 1
+    fi
+    if [[ ! "${obName}" =~ ^[A-Za-z0-9._-]+$ ]]; then
+        elapsed=$(( $(date +%s) - start ))
+        RecordResult "${testName}" "failed" "The resolved ObjectBucket name is not a valid resource name: ${obName}" "${elapsed}"
         return 1
     fi
 
@@ -808,6 +904,109 @@ print(' '.join(unbound))
 ################################################################################
 # Test Case 3: ACS scan of pushed Quay image
 ################################################################################
+# Configure ACS to verify the Quay registry certificate instead of storing an
+# integration that disables verification.  The RHACS operator Central CR
+# accepts additional trusted root CAs (spec.tls.additionalCAs) that Central
+# and Scanner use for outgoing connections, so the Quay CA that
+# ResolveQuayTlsTrust proved against the registry endpoint is installed there
+# (idempotently) before the integration is registered with insecure: False.
+# When the CA cannot be installed (no Central CR, patch or rollout failure)
+# the check fails: an unverifiable Quay must not become an insecure
+# integration.
+function ConfigureAcsQuayTrust () {
+    typeset acsHost="${1}"
+    typeset centralName=''
+    centralName="$(oc get central -n stackrox -o jsonpath='{.items[0].metadata.name}')" || centralName=''
+    if [[ -z "${centralName}" ]]; then
+        echo "ERROR: no Central CR found in namespace stackrox; cannot add the Quay CA to the ACS trust configuration" >&2
+        return 1
+    fi
+    typeset caPem=''
+    caPem="$(cat "${quayCaFile}")" || {
+        echo "ERROR: could not read the Quay CA ${quayCaFile}" >&2
+        return 1
+    }
+
+    # Build the merge patch: keep every additional CA already configured, add
+    # or refresh the quay-interop-ca entry.  Exit 3 means the entry is already
+    # present verbatim, so no patch and no rollout is needed.
+    typeset patchJson=''
+    typeset -i buildRc=0
+    patchJson="$(oc get central "${centralName}" -n stackrox -o json | CA_PEM="${caPem}" python3 -c "
+import json, os, sys, traceback
+try:
+    cr = json.load(sys.stdin)
+except Exception:
+    traceback.print_exc()
+    sys.exit(1)
+cas = ((cr.get('spec') or {}).get('tls') or {}).get('additionalCAs') or []
+entry = {'name': 'quay-interop-ca', 'content': os.environ['CA_PEM']}
+if any(c.get('name') == entry['name'] and c.get('content') == entry['content'] for c in cas):
+    sys.exit(3)
+kept = [c for c in cas if c.get('name') != entry['name']]
+kept.append(entry)
+print(json.dumps({'spec': {'tls': {'additionalCAs': kept}}}))
+")" || buildRc=$?
+    if (( buildRc == 1 )); then
+        echo "ERROR: could not build the Central trust patch" >&2
+        return 1
+    fi
+
+    if [[ -n "${patchJson}" ]]; then
+        # The operator applies the CR change to the Central Deployment
+        # asynchronously: until it does, the Deployment generation is
+        # unchanged and `oc rollout status` would report the old ReplicaSet
+        # as complete.  Record the generation before the patch and wait for
+        # it to move (and for the observed generation to catch up) before
+        # checking the rollout.
+        typeset -i centralGenBefore=0
+        centralGenBefore="$(oc get deployment central -n stackrox -o jsonpath='{.metadata.generation}')" || centralGenBefore=0
+        if ! oc patch central "${centralName}" -n stackrox --type merge -p "${patchJson}"; then
+            echo "ERROR: failed to patch Central ${centralName} with the Quay CA" >&2
+            return 1
+        fi
+        typeset -i genWaits=0 maxGenWaits=30
+        typeset -i centralGenNow=0 centralObservedGen=0
+        while (( genWaits < maxGenWaits )); do
+            centralGenNow="$(oc get deployment central -n stackrox -o jsonpath='{.metadata.generation}')" || centralGenNow=0
+            centralObservedGen="$(oc get deployment central -n stackrox -o jsonpath='{.status.observedGeneration}')" || centralObservedGen=0
+            if (( centralGenNow > centralGenBefore && centralObservedGen >= centralGenNow )); then
+                break
+            fi
+            genWaits=$(( genWaits + 1 ))
+            sleep 10
+        done
+        if (( genWaits >= maxGenWaits )); then
+            echo "ERROR: the Central deployment did not pick up the trust configuration change within $((maxGenWaits * 10 / 60)) minutes (generation stayed at ${centralGenBefore})" >&2
+            return 1
+        fi
+        # The trust change redeploys Central and Scanner with the CA mounted;
+        # wait for both before any credential-bearing request.  A missing or
+        # renamed scanner deployment is a warning only, Central is the one
+        # that serves the API used below.
+        if ! oc rollout status deployment/central -n stackrox --timeout=300s; then
+            echo "ERROR: Central did not roll out after the trust configuration change" >&2
+            return 1
+        fi
+        oc rollout status deployment/scanner -n stackrox --timeout=300s || \
+            echo "WARNING: scanner deployment did not report a completed rollout (absent or renamed); the scan may fail TLS verification" >&2
+        typeset -i pingAttempts=0 maxPing=30
+        while (( pingAttempts < maxPing )); do
+            curl -fsS "${acsTlsOpts[@]}" --connect-timeout 5 --max-time 10 \
+                "https://${acsHost}/v1/ping" >/dev/null 2>&1 && break
+            pingAttempts=$((pingAttempts + 1))
+            sleep 10
+        done
+        if (( pingAttempts >= maxPing )); then
+            echo "ERROR: Central did not answer /v1/ping within $((maxPing * 10 / 60)) minutes after the trust rollout" >&2
+            return 1
+        fi
+    else
+        : "INFO: Quay CA already present in the Central trust configuration"
+    fi
+    true
+}
+
 function RegisterQuayInAcs () {
     typeset acsHost="${1}"
     # Runs in a subshell with xtrace disabled: the registration payload
@@ -823,21 +1022,60 @@ function RegisterQuayInAcs () {
           exit 1
       fi
 
+      # An existing integration is reused only when its endpoint matches the
+      # discovered registry exactly (same host and port after normalizing the
+      # scheme): a substring match would treat an integration for
+      # mirror-quay.example.test as one for quay.example.test.  Exit 3 marks
+      # an existing integration that disables certificate verification: it is
+      # deleted and re-registered securely.
       typeset existing=''
-      existing=$(printf '%s' "${response}" | python3 -c "
-import sys, json, os
-host = os.environ['QUAY_HOST']
-data = json.load(sys.stdin)
-for i in data.get('integrations', []):
-    if host in i.get('docker', {}).get('endpoint', ''):
-        print(i['id'])
-        sys.exit(0)
-sys.exit(1)
-") || existing=""
+      typeset -i existingRc=0
+      existing=$(printf '%s' "${response}" | QUAY_HOST="${QUAY_HOST}" python3 -c "
+import sys, json, os, traceback
+from urllib.parse import urlsplit
 
-      if [[ -n "${existing}" ]]; then
+def norm(endpoint):
+    if '://' not in endpoint:
+        endpoint = 'https://' + endpoint
+    parsed = urlsplit(endpoint)
+    return (parsed.hostname or '').lower(), parsed.port
+
+want = norm(os.environ['QUAY_HOST'])
+try:
+    data = json.load(sys.stdin)
+except Exception:
+    traceback.print_exc()
+    sys.exit(2)
+for i in data.get('integrations', []):
+    docker = i.get('docker') or {}
+    if norm(docker.get('endpoint', '')) == want:
+        print(i['id'])
+        sys.exit(0 if not docker.get('insecure') else 3)
+sys.exit(1)
+" 2>/dev/null) || existingRc=$?
+      if (( existingRc == 2 )); then
+          echo "ERROR: Could not parse the ACS image integrations response" >&2
+          exit 1
+      fi
+      if (( existingRc == 0 )); then
           : "INFO: Quay integration already registered in ACS"
           exit 0
+      fi
+
+      # Trust must be configured before a verified integration is stored.
+      if ! ConfigureAcsQuayTrust "${acsHost}"; then
+          echo "ERROR: could not configure ACS to verify the Quay certificate" >&2
+          exit 1
+      fi
+
+      if (( existingRc == 3 )); then
+          if ! curl -fsSL "${acsTlsOpts[@]}" --connect-timeout 15 --max-time 60 \
+              --config <(printf 'user = "admin:%s"\n' "$(cat "${acsPassFile}")") \
+              -X DELETE "https://${acsHost}/v1/imageintegrations/${existing}"; then
+              echo "ERROR: Failed to delete the existing insecure Quay integration ${existing}" >&2
+              exit 1
+          fi
+          : "INFO: Deleted the existing insecure Quay integration, re-registering securely"
       fi
 
       typeset regUser='' regPass=''
@@ -863,7 +1101,7 @@ payload = {
         'endpoint': os.environ['QUAY_HOST'],
         'username': os.environ['QUAY_REG_USER'],
         'password': os.environ['QUAY_REG_PASSWORD'],
-        'insecure': True
+        'insecure': False
     },
     'skipTestIntegration': True
 }
@@ -1108,7 +1346,9 @@ function Main () {
         for t in "${allTests[@]}"; do
             RecordResult "${t}" "skipped" "Quay not deployed"
         done
-        exit 0
+        # 200 is the adapter's skip signal: an absent Quay is a skip, not a
+        # pass, even though every row is skipped and the report is complete.
+        exit 200
     elif (( discoverRc != 0 )); then
         for t in "${allTests[@]}"; do
             RecordResult "${t}" "failed" "Quay discovery failed (rc=${discoverRc})"

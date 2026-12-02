@@ -8,7 +8,7 @@ COMPONENT := acm:layered-product:interop-test
 # Runtime location of per-product test-suite assets. Exported so the binary
 # (and the subprocesses the adapter execs) inherit it. Override with
 # `make OTE__TS__DIR=/some/path ...`.
-export OTE__TS__DIR ?= $(PWD)/test-suites
+export OTE__TS__DIR ?= $(CURDIR)/test-suites
 
 GIT_COMMIT := $(shell git rev-parse --short HEAD 2>/dev/null || echo "unknown")
 BUILD_DATE := $(shell date -u +'%Y-%m-%dT%H:%M:%SZ')
