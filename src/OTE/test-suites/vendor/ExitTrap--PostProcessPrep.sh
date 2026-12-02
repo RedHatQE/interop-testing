@@ -1,4 +1,8 @@
 #!/bin/bash
+# VENDORED COPY (see vendor/README.md in this repository): this file is
+# loaded with `source`, not eval'd from a remote URL, so BASH_SOURCE[0]
+# names this file and the sibling EnsureReqs.sh resolves correctly.  The
+# usage header below still describes the upstream remote-fetch pattern.
 function ExitTrap--PostProcessPrep () {(
 ################################################################################
 #   Exit Trap for CI Operator Step that executes the actual Test Cases.
@@ -93,14 +97,16 @@ function ExitTrap--PostProcessPrep () {(
         }
     ' "${xmlFiles[@]}" 1> "${ARTIFACT_DIR}/${mergedFN}"
 
-    # Archive the original jUnit XMLs.
+    # Archive the original jUnit XMLs (best effort: LOCAL MODIFICATION, see
+    # vendor/README.md).  The SHARED_DIR copy below is what the next CI step
+    # consumes, so an archive failure must not block it.
     {
         tar \
             zcf "${ARTIFACT_DIR}/jUnit-original.tgz" \
             -C "${ARTIFACT_DIR}/" \
             "${xmlFiles[@]#${ARTIFACT_DIR}/}" &&
         rm -f "${xmlFiles[@]}"
-    }
+    } || echo "WARNING: could not archive the original jUnit XMLs" >&2
 
     # The Data Router Step needs to be able to fetch the merged jUnit XML.
     cp "${ARTIFACT_DIR}/${mergedFN}" "${SHARED_DIR}/"

@@ -21,10 +21,17 @@ The vendored files carry these local modifications, and no others:
   instead of downloading it from the upstream `main` branch.
 - `EnsureReqs.sh` downloads the pinned `yq` release (`v4.44.3`) instead of
   whatever `latest` points at.
+- `ExitTrap--PostProcessPrep.sh` carries a sourcing note in its header, and
+  its original-XML archive step is best effort so a tar failure cannot block
+  the merged report's copy into `SHARED_DIR`.
 
-`EnsureReqs.sh` installs missing tools (yq) from upstream release pages when
-they are not on `PATH`.  The container image (`image/container/Dockerfile.ci`)
-ships a pinned `yq`, so no unpinned download happens in CI.
+`EnsureReqs.sh` installs missing tools from upstream release pages when they
+are not on `PATH`.  The scenario scripts only ever request `yq`, and the
+container image (`image/container/Dockerfile.ci`) ships pinned `yq` and `jq`
+copies (plus `python3` from the distribution repositories), so no unpinned
+download happens for the tools this repository uses.  The other tools
+`EnsureReqs.sh` knows about (`uv`, `bw`, `chisel`) would download unpinned if
+requested, which these scripts never do.
 
 To update a vendored file: fetch it from a reviewed upstream commit, re-apply
 the single modification above (ExitTrap only), and update the pin table.
