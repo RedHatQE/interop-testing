@@ -1,0 +1,70 @@
+[
+  {
+    "name": "[sig--acm--hub] ACM Hub is installed and healthy",
+    "entrypoint": "/bin/bash",
+    "args": [
+      "-c",
+      "${OTE__TS__DIR}/acm/cclm/acm-virt-bundle/smoke/check-acm-hub.sh"
+    ],
+    "tags": [
+      "SMOKE",
+      "acm-virt-cclm"
+    ],
+    "timeout": "5m",
+    "testGroup": "acm/cclm/acm-virt-bundle/smoke",
+    "category": "acm--hub"
+  },
+  {
+    "name": "[sig--storage--ocs] OCS storage ready on hub",
+    "entrypoint": "/bin/bash",
+    "args": [
+      "-c",
+      "${OTE__TS__DIR}/acm/cclm/acm-virt-bundle/smoke/check-ocs-storage.sh"
+    ],
+    "tags": [
+      "SMOKE",
+      "acm-virt-cclm"
+    ],
+    "timeout": "5m",
+    "testGroup": "acm/cclm/acm-virt-bundle/smoke",
+    "category": "storage--ocs"
+  },
+  {
+    "name": "[sig--storage--ocs] OCS storage ready on spoke-1",
+    "entrypoint": "/bin/bash",
+    "args": [
+      "-c",
+      "${OTE__TS__DIR}/acm/cclm/acm-virt-bundle/smoke/check-ocs-storage.sh"
+    ],
+    "tags": [
+      "SMOKE",
+      "acm-virt-cclm",
+      "acm-virt-cclm-2spoke",
+      "acm-virt-cnv-upgrade"
+    ],
+    "timeout": "5m",
+    "envVars": {
+      "SPOKE_INDEX": "1"
+    },
+    "testGroup": "acm/cclm/acm-virt-bundle/smoke",
+    "category": "storage--ocs"
+  },
+  {
+    "name": "[sig--storage--ocs] OCS storage ready on spoke-2",
+    "entrypoint": "/bin/bash",
+    "args": [
+      "-c",
+      "${OTE__TS__DIR}/acm/cclm/acm-virt-bundle/smoke/check-ocs-storage.sh"
+    ],
+    "tags": [
+      "SMOKE",
+      "acm-virt-cclm-2spoke"
+    ],
+    "timeout": "5m",
+    "envVars": {
+      "SPOKE_INDEX": "2"
+    },
+    "testGroup": "acm/cclm/acm-virt-bundle/smoke",
+    "category": "storage--ocs"
+  }
+]

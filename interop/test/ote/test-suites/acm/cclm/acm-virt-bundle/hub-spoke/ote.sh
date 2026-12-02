@@ -3,13 +3,13 @@
 #
 # Assumes the hub, spoke, ACM, CNV, ODF, Submariner, and MTV are already installed.
 # Does not install clusters. Does not write JUnit; openshift-tests records the
-# extension result from this process exit code (0 pass, 1 fail, 2 skip).
+# extension result from this process exit code (0 pass, 1 fail, 200 skip).
 #
 # Each JUnit testcase is its own OTE spec. CCLM__CASE selects which result this
 # process exits with. The first process runs the migration and verification once
 # and records every check. Later processes wait and exit with the recorded code.
 # A case with no recorded result exits 1: the owner stopped before that case ran.
-# Optional checks that return 77 are recorded as skip (2).
+# Optional checks that return 77 are recorded as skip (200).
 # Without CCLM__CASE the script runs the full flow and exits 0 or 1.
 #
 # Results live in CCLM__RESULTS_DIR (default /tmp/cclm-ote-results) on this pod.
@@ -21,7 +21,7 @@
 #   p2p-mtv-execute-hub-spoke-migration-commands.sh
 #   p2p-mtv-verify-hub-spoke-migration-commands.sh
 # Optional verify checks return 77 when their preconditions are not met. That code
-# is recorded as skip (2) for that case and does not stop the remaining checks.
+# is recorded as skip (200) for that case and does not stop the remaining checks.
 set -euo pipefail
 shopt -s inherit_errexit
 
@@ -230,7 +230,7 @@ function RunOptionalCheck () {
   typeset -i rc=0
   "$@" || rc=$?
   if (( rc == 77 )); then
-    RecordCase "${name}" 2
+    RecordCase "${name}" 200
     return 0
   fi
   RecordCase "${name}" "${rc}"
@@ -467,7 +467,7 @@ function WaitForSyncControllerReady () {
   typeset clusterRole="${1:?}"; (($#)) && shift
   typeset clusterLabel="${1:?}"; (($#)) && shift
 
-  : "Waiting for virt-synchronization-controller on ${clusterLabel}"
+  printf 'INFO: Waiting for virt-synchronization-controller on %s\n' "${clusterLabel}" >&2
   OcPath "${clusterRole}" wait deployment/virt-synchronization-controller \
     -n "${cnvNamespace}" --for=condition=Available \
     --timeout="${syncControllerWait}" 1>/dev/null
@@ -645,7 +645,7 @@ function CleanupDestinationStaleResources () {
     dvName="${vmName}-rootdisk"
 
     vmiPhase="$(OcPath "${dstRole}" get "virtualmachineinstance/${vmName}" \
-      -n "${vmNs}" -o jsonpath='{.status.phase}' 2>/dev/null || true)"
+      -n "${vmNs}" -o jsonpath='{.status.phase}' || true)"
     [[ "${vmiPhase}" == 'Running' ]] && continue
 
     OcPath "${dstRole}" patch "virtualmachine/${vmName}" -n "${vmNs}" \
@@ -665,7 +665,7 @@ function CleanupDestinationStaleResources () {
         --type merge -p '{"metadata":{"finalizers":null}}' 1>/dev/null || true
       OcPath "${dstRole}" delete "persistentvolumeclaim/${pvcName}" -n "${vmNs}" \
         --ignore-not-found --wait=false 1>/dev/null || true
-    done < <(OcPath "${dstRole}" get pvc -n "${vmNs}" -o json 2>/dev/null \
+    done < <(OcPath "${dstRole}" get pvc -n "${vmNs}" -o json \
       | jq -r --arg dv "${dvName}" \
         '.items[].metadata.name | select(. == $dv or . == ("prime-" + $dv))' \
       || true)
@@ -873,7 +873,7 @@ function WaitMigrationSucceeded () {
       "${srcRole}" "${srcNs}" "${dstRole}" "${dstNs}" syncStartedAt
 
     PrintMigrationPipeline "${migName}"
-    : "Migration ${migName} in progress${msg:+: ${msg}} (${SECONDS}/${deadline}s)"
+    printf 'INFO: Migration %s in progress%s (%s/%ss)\n' "${migName}" "${msg:+: ${msg}}" "${SECONDS}" "${deadline}" >&2
     sleep "${migrationPollInterval}"
   done
   return 1
@@ -913,7 +913,7 @@ function RunOneMigrationDirection () {
   typeset dstRole="${1:?}"; (($#)) && shift
   typeset vmsJson=''
 
-  : "Starting ${direction} migration (${vmCount} VMs)"
+  printf 'INFO: Starting %s migration (%s VMs)\n' "${direction}" "${vmCount}" >&2
 
   RunCheck "[${direction}] Preflight: Providers and Maps Ready" \
     PreflightHub "${srcProvider}" "${dstProvider}" "${netMapName}" "${storMapName}"
@@ -1386,7 +1386,7 @@ function VerifyAllVmsSsh () {
     ) || probeRc=$?
 
     case "${probeRc}" in
-      (0) : "SSH port 22 reachable on ${vmName}" ;;
+      (0) printf 'INFO: SSH port 22 reachable on %s\n' "${vmName}" >&2 ;;
       (2)
         printf 'ERROR: no IP on VMI %s for SSH probe\n' "${vmName}" >&2
         (( ++failed ))
@@ -1413,7 +1413,7 @@ function VerifyGuestDiskIo () {
     typeset vmName=''
     vmName="$(VmName "${i}")"
     if VmSshChecked "${vmName}" "${ioCmd}" 1>/dev/null; then
-      : "Guest disk I/O succeeded on ${vmName}"
+      printf 'INFO: Guest disk I/O succeeded on %s\n' "${vmName}" >&2
     else
       printf 'ERROR: guest disk I/O command failed on %s\n' "${vmName}" >&2
       (( ++failed ))
@@ -1445,7 +1445,7 @@ function VerifyGuestNetwork () {
     ) || probeRc=$?
 
     case "${probeRc}" in
-      (0) : "Guest ping to peer succeeded on ${vmName}" ;;
+      (0) printf 'INFO: Guest ping to peer succeeded on %s\n' "${vmName}" >&2 ;;
       (2)
         printf 'ERROR: no IP on peer VMI for guest network check on %s\n' "${vmName}" >&2
         (( ++failed ))
@@ -1634,12 +1634,18 @@ fi
 # KUBECONFIG is checked before xtrace so the path is not logged.
 if [[ -z "${KUBECONFIG:-}" || ! -r "${KUBECONFIG}" ]]; then
   printf 'KUBECONFIG not set, skipping\n' >&2
-  exit 2
+  exit 200
 fi
 
 if [[ -n "${SHARED_DIR:-}" && -s "${SHARED_DIR}/proxy-conf.sh" ]]; then
   # shellcheck disable=SC1091
+  typeset _wasTracing=false
+  [[ $- == *x* ]] && _wasTracing=true
+  set +x
   source "${SHARED_DIR}/proxy-conf.sh"
+  if [[ "${_wasTracing}" == true ]]; then
+    set -x
+  fi
 fi
 
 command -v oc 1>/dev/null || { printf 'ERROR: oc not found\n' >&2; exit 1; }

@@ -1,6 +1,6 @@
 # Test suites
 
-Each directory under `test-suites/` is a launcher. `embed.go` embeds the tree, and a scenario names one file through `${INTEROP_SCRIPTS_DIR}/<path-from-here>`.
+Each directory under `test-suites/` is a launcher. `embed.go` embeds the tree, and a scenario names one file through `${OTE__TS__DIR}/<path-from-here>`.
 
 A launcher can back many scenarios. `envVars` in the scenario tells the script which case it is. `CCLM__CASE` does that for the CCLM scripts. `SPOKE_INDEX` does that for the smoke checks.
 

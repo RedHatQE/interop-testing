@@ -1,21 +1,21 @@
 #!/bin/bash
 # ACM Hub is installed and healthy when the MultiClusterHub CRD is present and
 # every MultiClusterHub status.phase is Running.
-# Exit 0 pass, 1 fail, 2 skip. Does not print kubeconfigs, tokens, or passwords.
+# Exit 0 pass, 1 fail, 200 skip. Does not print kubeconfigs, tokens, or passwords.
 set -euo pipefail
 shopt -s inherit_errexit
 
 # KUBECONFIG is an ambient path. Check it before xtrace so the path is not logged.
 if [[ -z "${KUBECONFIG:-}" || ! -r "${KUBECONFIG}" ]]; then
   printf 'KUBECONFIG not set, skipping\n' >&2
-  exit 2
+  exit 200
 fi
 
 set -x
 
-if ! oc get crd multiclusterhubs.operator.open-cluster-management.io 1>/dev/null 2>&1; then
+if ! oc get crd multiclusterhubs.operator.open-cluster-management.io 1>/dev/null; then
   printf 'WARN: MultiClusterHub CRD is not installed\n' >&2
-  exit 2
+  exit 200
 fi
 
 typeset phase=''
@@ -26,7 +26,7 @@ if ! phase="$(oc get multiclusterhubs.operator.open-cluster-management.io -A \
 fi
 if [[ -z "${phase}" ]]; then
   printf 'WARN: MultiClusterHub CR not found\n' >&2
-  exit 2
+  exit 200
 fi
 
 typeset onePhase=''

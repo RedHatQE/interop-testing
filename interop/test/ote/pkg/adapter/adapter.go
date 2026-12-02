@@ -26,7 +26,8 @@ const (
 	defaultTimeout    = 5 * time.Minute
 
 	// skipExitCode is the scenario convention for ResultSkipped (product not installed, missing KUBECONFIG, etc).
-	skipExitCode = 2
+	// 200 sits outside the statuses a shell or CLI uses for its own errors, so a broken script is a failure.
+	skipExitCode = 200
 
 	// shutdownGracePeriod is how long we wait after SIGTERM before SIGKILL.
 	shutdownGracePeriod = 10 * time.Second
@@ -51,7 +52,7 @@ func BuildExtensionTestSpecsFromScenarios(metadata []byte, scriptFS fs.FS) (ext.
 	if err != nil {
 		return nil, err
 	}
-	return buildExtensionTestSpecs(scenarios, scriptsDir)
+	return buildExtensionTestSpecs(scenarios, scriptsDir, "")
 }
 
 // ExtractScripts copies scriptFS into one temp directory. Callers that load
@@ -68,10 +69,35 @@ func BuildExtensionTestSpecs(metadata []byte, scriptsDir string) (ext.ExtensionT
 	if err := json.Unmarshal(metadata, &scenarios); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal scenario metadata: %w", err)
 	}
-	return buildExtensionTestSpecs(scenarios, scriptsDir)
+	return buildExtensionTestSpecs(scenarios, scriptsDir, "")
 }
 
-func buildExtensionTestSpecs(scenarios []ScenarioSpec, scriptsDir string) (ext.ExtensionTestSpecs, error) {
+// ResolveScriptsDir chooses the directory that contains the launchers.
+// An explicit OTE__TS__DIR wins. Otherwise the directory next to the executable
+// is used when it exists. The embedded tree is the last fallback, and cleanup
+// reports whether the caller must delete the returned directory.
+func ResolveScriptsDir(embedded fs.FS) (string, bool, error) {
+	if dir := os.Getenv("OTE__TS__DIR"); dir != "" {
+		info, err := os.Stat(dir)
+		if err == nil && info.IsDir() {
+			return dir, false, nil
+		}
+	}
+	if exe, err := os.Executable(); err == nil {
+		candidate := filepath.Join(filepath.Dir(exe), "test-suites")
+		info, statErr := os.Stat(candidate)
+		if statErr == nil && info.IsDir() {
+			return candidate, false, nil
+		}
+	}
+	dir, err := extractScripts(embedded)
+	if err != nil {
+		return "", false, err
+	}
+	return dir, true, nil
+}
+
+func buildExtensionTestSpecs(scenarios []ScenarioSpec, scriptsDir, product string) (ext.ExtensionTestSpecs, error) {
 	specs := make(ext.ExtensionTestSpecs, 0, len(scenarios))
 	for _, sc := range scenarios {
 		sc := sc // capture loop variable
@@ -100,12 +126,16 @@ func buildExtensionTestSpecs(scenarios []ScenarioSpec, scriptsDir string) (ext.E
 			Timeout: resolveTimeout(sc.Timeout, defaultTimeout),
 		}
 
-		// Add tags as metadata
-		spec.Tags = make(map[string]string)
+		// product, category, and TestGroup are always present so a preset
+		// qualifier can compare them without an existence check.
+		spec.Tags = map[string]string{
+			"product":   product,
+			"category":  sc.Category,
+			"TestGroup": sc.TestGroup,
+		}
 		for _, tag := range sc.Tags {
 			spec.Tags[tag] = "true"
 		}
-		spec.Tags["component"] = getComponent(sc.Tags)
 
 		runFn := func(ctx context.Context) *ext.ExtensionTestResult {
 			timeout := spec.Timeout
@@ -145,21 +175,6 @@ func codeLocation(sc ScenarioSpec) string {
 	return ""
 }
 
-// getComponent extracts the component name from scenario tags, skipping filter tags.
-func getComponent(tags []string) string {
-	for _, tag := range tags {
-		switch strings.ToUpper(tag) {
-		case "SMOKE", "INSTALL":
-			continue
-		default:
-			if tag != "" {
-				return tag
-			}
-		}
-	}
-	return "acm-virt-cclm"
-}
-
 // resolveTimeout parses a duration string and returns it, falling back to the given duration if parsing fails.
 func resolveTimeout(timeoutStr string, fallback time.Duration) time.Duration {
 	if timeoutStr == "" {
@@ -185,7 +200,7 @@ func resolveTimeoutStr(timeoutStr string) string {
 }
 
 // extractScripts copies scriptFS into a temp directory so scenarios can find
-// scripts via INTEROP_SCRIPTS_DIR when the binary is invoked via
+// scripts via OTE__TS__DIR when the binary is invoked via
 // --extension-local-binaries (CWD is not the source tree).
 func extractScripts(scriptFS fs.FS) (string, error) {
 	if scriptFS == nil {
@@ -235,7 +250,7 @@ func runScenario(ctx context.Context, sc ScenarioSpec, scriptsDir string, timeou
 		Name: sc.Name,
 	}
 
-	argv := append([]string{sc.Entrypoint}, sc.Args...)
+	argv := append([]string{sc.Entrypoint}, expandOTEDir(sc.Args, scriptsDir)...)
 
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -244,7 +259,7 @@ func runScenario(ctx context.Context, sc ScenarioSpec, scriptsDir string, timeou
 
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Env = buildEnv(sc.EnvVars, sc.EnvFrom, scriptsDir)
-	cmd.Dir = sc.WorkDir
+	cmd.Dir = expandOTEDirString(sc.WorkDir, scriptsDir)
 	cmd.Stdout = out
 	cmd.Stderr = out
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -259,11 +274,15 @@ func runScenario(ctx context.Context, sc ScenarioSpec, scriptsDir string, timeou
 	waitErr := waitWithGracefulCancel(runCtx, cmd, shutdownGracePeriod)
 	result.Output = redactOutput(out.String())
 	result.Result, result.Error = classifyWaitErr(waitErr, runCtx, timeout)
+	// openshift-tests keeps result.Error and drops result.Output for a failure.
+	if result.Result == ext.ResultFailed {
+		result.Error = withOutputTail(result.Error, result.Output)
+	}
 	return result
 }
 
 // classifyWaitErr maps a scenario process wait error to an OTE result.
-// Exit code 2 is the skip convention used by the shell scripts.
+// Exit code 200 is the skip convention used by the shell scripts.
 func classifyWaitErr(waitErr error, runCtx context.Context, timeout time.Duration) (ext.Result, string) {
 	if waitErr == nil {
 		return ext.ResultPassed, ""
@@ -292,14 +311,64 @@ func waitWithGracefulCancel(ctx context.Context, cmd *exec.Cmd, gracePeriod time
 		return err
 	case <-ctx.Done():
 		signalProcessGroup(cmd, syscall.SIGTERM)
+		termAt := time.Now()
 		select {
 		case err := <-done:
+			// The leader exiting does not mean its children have exited.
+			reapGroupAfterGrace(cmd, termAt.Add(gracePeriod))
 			return err
 		case <-time.After(gracePeriod):
 			signalProcessGroup(cmd, syscall.SIGKILL)
-			return <-done
+			err := <-done
+			reapGroupAfterGrace(cmd, time.Now())
+			return err
 		}
 	}
+}
+
+// groupHasMembers reports whether any process remains in cmd's process group.
+func groupHasMembers(cmd *exec.Cmd) bool {
+	return cmd.Process != nil && syscall.Kill(-cmd.Process.Pid, 0) == nil
+}
+
+// reapGroupAfterGrace waits until deadline for processes left behind by the
+// leader, then SIGKILLs the group. deadline is measured from the group SIGTERM.
+func reapGroupAfterGrace(cmd *exec.Cmd, deadline time.Time) {
+	if cmd.Process == nil {
+		return
+	}
+	for groupHasMembers(cmd) {
+		if !time.Now().Before(deadline) {
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// withOutputTail appends the last lines of output to a failure message.
+func withOutputTail(msg, output string) string {
+	tail := outputTail(output, 20, 2048)
+	if tail == "" {
+		return msg
+	}
+	return msg + "\n" + tail
+}
+
+// outputTail returns the last non-empty lines of output, capped by lines and bytes.
+func outputTail(output string, maxLines, maxBytes int) string {
+	lines := strings.Split(strings.ReplaceAll(output, "\r\n", "\n"), "\n")
+	for len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) == "" {
+		lines = lines[:len(lines)-1]
+	}
+	if len(lines) > maxLines {
+		lines = lines[len(lines)-maxLines:]
+	}
+	tail := strings.Join(lines, "\n")
+	if len(tail) > maxBytes {
+		tail = tail[len(tail)-maxBytes:]
+	}
+	return tail
 }
 
 // signalProcessGroup sends a signal to the process group of the given command.
@@ -349,8 +418,23 @@ func (b *boundedBuffer) String() string {
 	return b.buf.String()
 }
 
+// expandOTEDir replaces ${OTE__TS__DIR} in each argument. The replacement is
+// applied before exec so a direct command sees the directory, and so the
+// fallback is visible even when it was not in the parent environment.
+func expandOTEDir(args []string, scriptsDir string) []string {
+	expanded := make([]string, len(args))
+	for i, arg := range args {
+		expanded[i] = expandOTEDirString(arg, scriptsDir)
+	}
+	return expanded
+}
+
+func expandOTEDirString(value, scriptsDir string) string {
+	return strings.NewReplacer("${OTE__TS__DIR}", scriptsDir, "$OTE__TS__DIR", scriptsDir).Replace(value)
+}
+
 // buildEnv constructs an environment slice by merging os.Environ, envFrom mappings, and override values.
-// scriptsDir is written to INTEROP_SCRIPTS_DIR unless a scenario EnvVar already sets it.
+// scriptsDir is written to OTE__TS__DIR unless a scenario EnvVar already sets it.
 func buildEnv(overrides, envFrom map[string]string, scriptsDir string) []string {
 	env := make(map[string]string)
 
@@ -370,7 +454,7 @@ func buildEnv(overrides, envFrom map[string]string, scriptsDir string) []string 
 	}
 
 	if scriptsDir != "" {
-		env["INTEROP_SCRIPTS_DIR"] = scriptsDir
+		env["OTE__TS__DIR"] = scriptsDir
 	}
 
 	for k, v := range overrides {

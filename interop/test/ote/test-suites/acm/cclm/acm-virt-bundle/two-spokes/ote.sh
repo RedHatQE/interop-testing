@@ -3,7 +3,7 @@
 #
 # Assumes the hub, both spokes, ACM, CNV, ODF, Submariner, and MTV are already
 # installed. Does not install clusters. Does not write JUnit. openshift-tests
-# records each case from this process exit code (0 pass, 1 fail, 2 skip).
+# records each case from this process exit code (0 pass, 1 fail, 200 skip).
 #
 # The four step JUnit files reuse the same testcase names. Each OTE name is the
 # JUnit name prefixed with the suite that emitted it:
@@ -15,7 +15,7 @@
 # CCLM__CASE selects which recorded result this process exits with. The first
 # process runs both legs once. Later processes wait and reuse that result.
 # A case with no recorded result exits 1: the owner stopped before that case ran.
-# Optional checks that return 77 are recorded as skip (2).
+# Optional checks that return 77 are recorded as skip (200).
 #
 # Results live in CCLM__RESULTS_DIR (default /tmp/cclm-2spoke-ote-results) on this pod.
 # Delete that directory before a local rerun.
@@ -142,7 +142,7 @@ function RunOptionalCheck () {
   typeset -i rc=0
   "$@" || rc=$?
   if (( rc == 77 )); then
-    RecordCase "${name}" 2
+    RecordCase "${name}" 200
     return 0
   fi
   RecordCase "${name}" "${rc}"
@@ -237,7 +237,7 @@ function PreflightSourceVm () {
 
         if [[ "${MTV__PLAN_TYPE}" == "live" ]]; then
             [[ "${phase}" == "Running" ]] \
-                || { : "VMI ${vmName} not Running on source (phase=${phase})"; false; }
+                || { printf 'ERROR: VMI %s not Running on source (phase=%s)\n' "${vmName}" "${phase}" >&2; false; }
         fi
     done
 }
@@ -280,14 +280,14 @@ function PreflightVmStorageMapped () {
     for (( i = 1; i <= vmCount; i++ )); do
         vmName="$(VmName "${i}")"
         vmSc="$(GetVmRootDiskStorageClass "${vmName}")"
-        [[ -n "${vmSc}" ]] || { : "No StorageClass found for ${vmName}"; false; }
+        [[ -n "${vmSc}" ]] || { printf 'ERROR: No StorageClass found for %s\n' "${vmName}" >&2; false; }
 
         scUid="$(SourceOc get "storageclass/${vmSc}" -o jsonpath='{.metadata.uid}' || true)"
         mapped="$(jq -r --arg sc "${vmSc}" --arg uid "${scUid}" \
             '[.spec.map[]? | select(.source.name == $sc or (.source.id != null and .source.id == $uid))] | length > 0' \
             <<<"${mapJson}")"
         [[ "${mapped}" == "true" ]] \
-            || { : "VM ${vmName} root disk StorageClass ${vmSc} not mapped in ${MTV__STORAGE_MAP_NAME}"; false; }
+            || { printf 'ERROR: VM %s root disk StorageClass %s not mapped in %s\n' "${vmName}" "${vmSc}" "${MTV__STORAGE_MAP_NAME}" >&2; false; }
     done
 }
 
@@ -643,7 +643,7 @@ function WaitMigrationSucceeded () {
         CheckSyncStuck
 
         PrintMigrationPipeline
-        : "Migration in progress${msg:+: ${msg}} (${SECONDS}/${deadline}s)"
+        printf 'INFO: Migration in progress%s (%s/%ss)\n' "${msg:+: ${msg}}" "${SECONDS}" "${deadline}" >&2
         sleep "${migrationPollInterval}"
     done
 
@@ -687,7 +687,7 @@ function ExecuteSshProbe () {
         typeset -i anchorIdx=$(( (i + 1) % vmCount ))
 
         if [[ -z "${launcherPodsArr[${anchorIdx}]}" ]]; then
-            : "No probe anchor available for SSH check on ${vmName}; skipping"
+            printf 'INFO: No probe anchor available for SSH check on %s; skipping\n' "${vmName}" >&2
             continue
         fi
 
@@ -704,9 +704,9 @@ function ExecuteSshProbe () {
         ) || probeRc=$?
 
         case "${probeRc}" in
-            0) : "SSH port 22 reachable on ${vmName}" ;;
-            2) : "No IP on VMI ${vmName}; skipping SSH probe" ;;
-            *) : "SSH port 22 not reachable on ${vmName} (rc=${probeRc})"
+            0) printf 'INFO: SSH port 22 reachable on %s\n' "${vmName}" >&2 ;;
+            2) printf 'INFO: No IP on VMI %s; skipping SSH probe\n' "${vmName}" >&2 ;;
+            *) printf 'ERROR: SSH port 22 not reachable on %s (rc=%d)\n' "${vmName}" "${probeRc}" >&2
                (( ++failed )) ;;
         esac
     done
@@ -903,7 +903,7 @@ function VerifyAllVmsSsh () {
     ) || probeRc=$?
 
     case "${probeRc}" in
-      0) : "SSH port 22 reachable on ${vmName}" ;;
+      0) printf 'INFO: SSH port 22 reachable on %s\n' "${vmName}" >&2 ;;
       2) printf 'ERROR: no IP on VMI %s for SSH probe\n' "${vmName}" >&2
          (( ++failed )) ;;
       *) printf 'ERROR: SSH port 22 not reachable on %s (rc=%d)\n' "${vmName}" "${probeRc}" >&2
@@ -1224,7 +1224,7 @@ function VerifyGuestDiskIo () {
   for (( i = 1; i <= vmCount; i++ )); do
     typeset vmName; vmName="$(VmName "${i}")"
     if VmSshChecked "${vmName}" "${ioCmd}" 1>/dev/null; then
-      : "Guest disk I/O succeeded on ${vmName}"
+      printf 'INFO: Guest disk I/O succeeded on %s\n' "${vmName}" >&2
     else
       printf 'ERROR: guest disk I/O command failed on %s\n' "${vmName}" >&2
       (( ++failed ))
@@ -1262,7 +1262,7 @@ function VerifyGuestNetwork () {
     ) || probeRc=$?
 
     case "${probeRc}" in
-      0) : "Guest ping to peer succeeded on ${vmName}" ;;
+      0) printf 'INFO: Guest ping to peer succeeded on %s\n' "${vmName}" >&2 ;;
       2) printf 'ERROR: no IP on peer VMI for guest network check on %s\n' "${vmName}" >&2
          (( ++failed )) ;;
       *) printf 'ERROR: guest ping to peer failed on %s (rc=%d)\n' "${vmName}" "${probeRc}" >&2
@@ -1633,13 +1633,18 @@ fi
 
 if [[ -z "${KUBECONFIG:-}" || ! -r "${KUBECONFIG}" ]]; then
   printf 'KUBECONFIG not set, skipping\n' >&2
-  exit 2
+  exit 200
 fi
 
 if [[ -n "${SHARED_DIR:-}" && -s "${SHARED_DIR}/proxy-conf.sh" ]]; then
   # shellcheck disable=SC1091
+  typeset _wasTracing=false
+  [[ $- == *x* ]] && _wasTracing=true
   set +x
   source "${SHARED_DIR}/proxy-conf.sh"
+  if [[ "${_wasTracing}" == true ]]; then
+    set -x
+  fi
 fi
 
 export MTV__TEST_VM_COUNT="${MTV__TEST_VM_COUNT:-1}"

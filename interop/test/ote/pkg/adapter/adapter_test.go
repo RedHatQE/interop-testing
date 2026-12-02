@@ -2,6 +2,7 @@ package adapter
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -29,8 +30,12 @@ func TestClassifyWaitErrExitCodes(t *testing.T) {
 			exitCode: 1,
 			want:     ext.ResultFailed,
 		},
-		"skip maps to ResultSkipped": {
+		"shell status 2 is a failure": {
 			exitCode: 2,
+			want:     ext.ResultFailed,
+		},
+		"skip maps to ResultSkipped": {
+			exitCode: 200,
 			want:     ext.ResultSkipped,
 		},
 	}
@@ -49,19 +54,57 @@ func TestClassifyWaitErrExitCodes(t *testing.T) {
 	}
 }
 
+func TestRunScenarioFailureKeepsOutputTail(t *testing.T) {
+	result := runScenario(context.Background(), ScenarioSpec{
+		Name:       "failure tail",
+		Entrypoint: "/bin/bash",
+		Args:       []string{"-c", "echo 'FAIL: hub phase is Missing' >&2; exit 1"},
+	}, "", 30*time.Second)
+	if result.Result != ext.ResultFailed {
+		t.Fatalf("got result %q, want failed", result.Result)
+	}
+	if !strings.Contains(result.Error, "FAIL: hub phase is Missing") {
+		t.Fatalf("error %q does not include the scenario output", result.Error)
+	}
+}
+
+func TestWaitWithGracefulCancelReapsDescendant(t *testing.T) {
+	pidFile := filepath.Join(t.TempDir(), "child.pid")
+	cmd := startHandledProcess(t, fmt.Sprintf(
+		`trap 'exit 0' TERM; bash -c 'trap "" TERM; sleep 30' & echo $! > %q; echo ready; wait`,
+		pidFile,
+	))
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := waitWithGracefulCancel(ctx, cmd, 200*time.Millisecond); err != nil {
+		t.Fatalf("leader should exit 0 from its SIGTERM handler: %v", err)
+	}
+	raw, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatalf("child pid: %v", err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil {
+		t.Fatalf("pid %q: %v", raw, err)
+	}
+	if err := syscall.Kill(pid, 0); err == nil {
+		t.Fatalf("descendant %d is still running", pid)
+	}
+}
+
 func TestRunScenarioSetsInteropScriptsDir(t *testing.T) {
 	scriptFS := fstest.MapFS{
 		"probe.sh": &fstest.MapFile{
-			Data: []byte("#!/bin/bash\necho \"DIR=${INTEROP_SCRIPTS_DIR}\"\nexit 0\n"),
+			Data: []byte("#!/bin/bash\necho \"DIR=${OTE__TS__DIR}\"\nexit 0\n"),
 			Mode: 0o755,
 		},
 	}
 
 	specs, err := BuildExtensionTestSpecsFromScenarios([]byte(`[
 		{
-			"name": "[sig-acm] scripts dir is set",
+			"name": "[sig--acm--hub] scripts dir is set",
 			"entrypoint": "/bin/bash",
-			"args": ["-c", "${INTEROP_SCRIPTS_DIR}/probe.sh"]
+			"args": ["-c", "${OTE__TS__DIR}/probe.sh"]
 		}
 	]`), scriptFS)
 	if err != nil {
@@ -76,7 +119,7 @@ func TestRunScenarioSetsInteropScriptsDir(t *testing.T) {
 		t.Fatalf("got result %q error=%q output=%q", result.Result, result.Error, result.Output)
 	}
 	if result.Output == "" {
-		t.Fatal("expected probe.sh to print INTEROP_SCRIPTS_DIR")
+		t.Fatal("expected probe.sh to print OTE__TS__DIR")
 	}
 }
 
@@ -129,7 +172,7 @@ func TestBuildEnvOverrideWins(t *testing.T) {
 			got[k] = v
 		}
 	}
-	if got["DEST"] != "override" || got["COPIED"] != "ambient" || got["INTEROP_SCRIPTS_DIR"] != "/scripts" {
+	if got["DEST"] != "override" || got["COPIED"] != "ambient" || got["OTE__TS__DIR"] != "/scripts" {
 		t.Fatalf("env = %#v", got)
 	}
 }
@@ -233,7 +276,7 @@ func assertCclmLock(t *testing.T, bash, script, path string) {
 	}
 	waitExit(t, owner, 0)
 	waitExit(t, waiter, 0)
-	waitExit(t, launcherCmd(bash, launcher, dir, "skipped", "waiter", path), 2)
+	waitExit(t, launcherCmd(bash, launcher, dir, "skipped", "waiter", path), 200)
 	waitExit(t, launcherCmd(bash, launcher, dir, "never", "waiter", path), 1)
 }
 
@@ -341,7 +384,7 @@ owner)
   [[ "${cclmCaseOwner}" == true ]]
   sleep 0.5
   RecordCase ran 0
-  RecordCase skipped 2
+  RecordCase skipped 200
   touch "${cclmResultsDir}/done"
   ReleaseCaseLock
   ;;

@@ -12,3 +12,5 @@ EOF
 
 FROM registry.ci.openshift.org/ocp/4.22:tools
 COPY --from=builder /usr/bin/openshift-tests-extension.gz /usr/bin/openshift-tests-extension.gz
+COPY --from=builder /src/test-suites /home/ote/test-suites
+ENV OTE__TS__DIR=/home/ote/test-suites

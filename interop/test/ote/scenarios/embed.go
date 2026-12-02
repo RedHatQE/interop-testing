@@ -2,7 +2,7 @@ package scenarios
 
 import "embed"
 
-// FS holds the ACM and CNV catalogs. main.go decides the registration order.
+// FS holds every ACM and CNV catalog file. main.go walks the tree.
 //
-//go:embed acm/scenarios.json cnv/scenarios.json
+//go:embed all:acm all:cnv
 var FS embed.FS

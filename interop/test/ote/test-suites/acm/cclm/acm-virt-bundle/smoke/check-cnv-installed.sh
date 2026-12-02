@@ -2,7 +2,7 @@
 # OpenShift Virtualization is installed when the HyperConverged CRD is present
 # and every HyperConverged Available condition is True.
 # SPOKE_INDEX, when set, checks that spoke via SHARED_DIR. Unset checks the hub KUBECONFIG.
-# Exit 0 pass, 1 fail, 2 skip. Does not print kubeconfigs, tokens, or passwords.
+# Exit 0 pass, 1 fail, 200 skip. Does not print kubeconfigs, tokens, or passwords.
 set -euo pipefail
 shopt -s inherit_errexit
 
@@ -17,11 +17,11 @@ if [[ -n "${SPOKE_INDEX:-}" ]]; then
     targetKubeconfig="${SHARED_DIR}/managed-cluster-kubeconfig"
   else
     printf 'ERROR: Spoke kubeconfig not found for index %s\n' "${SPOKE_INDEX}" >&2
-    exit 2
+    exit 200
   fi
 elif [[ -z "${KUBECONFIG:-}" || ! -r "${KUBECONFIG}" ]]; then
   printf 'KUBECONFIG not set, skipping\n' >&2
-  exit 2
+  exit 200
 else
   targetKubeconfig="${KUBECONFIG}"
 fi
@@ -29,9 +29,9 @@ export KUBECONFIG="${targetKubeconfig}"
 
 set -x
 
-if ! oc get crd hyperconvergeds.hco.kubevirt.io 1>/dev/null 2>&1; then
+if ! oc get crd hyperconvergeds.hco.kubevirt.io 1>/dev/null; then
   printf 'WARN: HyperConverged CRD is not installed\n' >&2
-  exit 2
+  exit 200
 fi
 
 typeset available=''
@@ -42,7 +42,7 @@ if ! available="$(oc get hyperconvergeds.hco.kubevirt.io -A \
 fi
 if [[ -z "${available}" ]]; then
   printf 'WARN: HyperConverged CR not found\n' >&2
-  exit 2
+  exit 200
 fi
 
 typeset oneStatus=''

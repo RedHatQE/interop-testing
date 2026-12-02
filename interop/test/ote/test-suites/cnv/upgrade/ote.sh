@@ -6,7 +6,7 @@
 # Prep (cluster, OLM, CNV install) is assumed to have already run.
 # This script does not install a cluster and does not write
 # junit--cnv__interop-tests__openshift-virtualization-upgrade-tests.xml.
-# openshift-tests records this process exit code: 0 pass, 1 fail, 2 skip.
+# openshift-tests records this process exit code: 0 pass, 1 fail, 200 skip.
 #
 # The published JUnit is one ordered pytest session (pytest-order and
 # pytest-dependency). The cases below are that session; they are not
@@ -175,7 +175,7 @@ function BuildCnvUpgradePytestArgs () {
   typeset cnvMajorMinor="${cnvMajor}.${cnvRest%%.*}"
   if [[ "${cnvMajorMinor}" != '4.22' ]] \
     && [[ "$(printf '%s\n%s\n' "${cnvMajorMinor}" '4.22' | sort -V | head -n1)" == "${cnvMajorMinor}" ]]; then
-    : "Installed CNV ${cnvVer} is below 4.22; ignoring tests/infrastructure/vm_template/"
+    printf 'INFO: Installed CNV %s is below 4.22; ignoring tests/infrastructure/vm_template/\n' "${cnvVer}" >&2
     args+=(--ignore=tests/infrastructure/vm_template/)
   fi
   if [[ -n "${cnvTargetImage}" ]]; then
@@ -208,7 +208,7 @@ spokeRc=0
 UseSpokeKubeconfig || spokeRc=$?
 if (( spokeRc == 2 )); then
   printf 'KUBECONFIG not set, skipping\n' >&2
-  exit 2
+  exit 200
 fi
 if (( spokeRc != 0 )); then
   exit "${spokeRc}"
@@ -216,7 +216,13 @@ fi
 
 if [[ -n "${SHARED_DIR:-}" && -s "${SHARED_DIR}/proxy-conf.sh" ]]; then
   # shellcheck disable=SC1091
+  typeset _wasTracing=false
+  [[ $- == *x* ]] && _wasTracing=true
+  set +x
   source "${SHARED_DIR}/proxy-conf.sh"
+  if [[ "${_wasTracing}" == true ]]; then
+    set -x
+  fi
 fi
 
 LoadSecrets

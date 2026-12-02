@@ -15,16 +15,25 @@ type ScenarioSpec struct {
 	Entrypoint string `json:"entrypoint,omitempty"`
 
 	// Args are extra argv passed to Entrypoint.
-	// Example: ["-c", "${INTEROP_SCRIPTS_DIR}/check-acm-policy-crd.sh"]
-	// INTEROP_SCRIPTS_DIR is set by the adapter from the embedded script FS.
+	// Example: ["-c", "${OTE__TS__DIR}/check-acm-policy-crd.sh"]
+	// OTE__TS__DIR is the test-suites directory, from the environment, the
+	// binary's directory, or the embedded script tree.
 	Args []string `json:"args,omitempty"`
 
 	// WorkDir is an optional chdir before exec.
 	WorkDir string `json:"workDir,omitempty"`
 
 	// Tags become ExtensionTestSpec.Labels.
-	// Use them for suite membership ("acm") and filters ("SMOKE").
+	// Use them for suite membership ("acm-virt-cclm") and filters ("SMOKE").
 	Tags []string `json:"tags,omitempty"`
+
+	// Category is the functional area, using "--" between components.
+	// It is always published as tags["category"].
+	Category string `json:"category,omitempty"`
+
+	// TestGroup is the directory under test-suites that holds the launcher.
+	// It is always published as tags["TestGroup"].
+	TestGroup string `json:"testGroup,omitempty"`
 
 	// EnvVars is the scenario parameter surface.
 	// Values override ambient env.
