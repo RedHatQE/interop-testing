@@ -154,7 +154,7 @@ exit 0
    }
    ```
 
-5. **Rebuild:**
+4. **Rebuild:**
    ```bash
    make build
    ```

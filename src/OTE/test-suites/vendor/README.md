@@ -22,9 +22,12 @@ The vendored files carry these local modifications, and no others:
 - `EnsureReqs.sh` downloads the pinned `yq` release (`v4.44.3`) instead of
   whatever `latest` points at, and validates the flavor and major version of
   an existing `yq` (mikefarah v4 syntax is required by the JUnit merge).
-- `ExitTrap--PostProcessPrep.sh` carries a sourcing note in its header, and
-  its original-XML archive step is best effort so a tar failure cannot block
-  the merged report's copy into `SHARED_DIR`.
+- `ExitTrap--PostProcessPrep.sh` carries a sourcing note in its header (the
+  usage example describes the vendored disk-sourcing pattern, not the
+  upstream remote-fetch eval), its original-XML archive step is best effort
+  so a tar failure cannot block the merged report's copy into `SHARED_DIR`,
+  and it warns and skips the merge when `ARTIFACT_DIR` is unset instead of
+  aborting on an unbound variable.
 
 `EnsureReqs.sh` installs missing tools from upstream release pages when they
 are not on `PATH`.  The scenario scripts only ever request `yq`, and the
@@ -35,4 +38,4 @@ download happens for the tools this repository uses.  The other tools
 requested, which these scripts never do.
 
 To update a vendored file: fetch it from a reviewed upstream commit, re-apply
-the single modification above (ExitTrap only), and update the pin table.
+the local modifications above, and update the pin table.

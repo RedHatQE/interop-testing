@@ -1,6 +1,7 @@
 // Package scenarios embeds every layered product's scenario manifest so they
 // ship inside the binary. Each product owns a directory (acm/, acs/, cnv/,
-// odf/, quay/) containing a scenarios.json. The adapter (pkg/adapter) merges them.
+// odf/, quay/) containing per-area files such as acm/policy.json. The
+// adapter (pkg/adapter) merges them.
 package scenarios
 
 import "embed"

@@ -11,9 +11,9 @@ typeset pattern="${1:?CSV pattern required}"
 
 typeset csvNames=""
 typeset -i csvRc=0
-csvNames="$(oc get csv -A -o name 2>/dev/null | sed 's|^.*/||')" || csvRc=$?
+csvNames="$(oc get csv -A -o name 2>&1 | sed 's|^.*/||')" || csvRc=$?
 if (( csvRc != 0 )); then
-    echo "FAIL: Could not list CSVs (oc get csv -A failed)" >&2
+    echo "FAIL: Could not list CSVs (oc get csv -A failed): ${csvNames}" >&2
     exit 1
 fi
 

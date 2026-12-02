@@ -11,10 +11,15 @@ typeset expectedStatus="${2:?Expected status required (e.g., Running)}"
 typeset namespace="${3:--A}"  # Default to all namespaces
 
 typeset phases=""
+typeset -i phasesRc=0
 if [[ "${namespace}" == "-A" ]]; then
-    phases="$(oc get "${resourceType}" -A -o jsonpath='{range .items[*]}{.status.phase}{"\n"}{end}')"
+    phases="$(oc get "${resourceType}" -A -o jsonpath='{range .items[*]}{.status.phase}{"\n"}{end}' 2>&1)" || phasesRc=$?
 else
-    phases="$(oc get "${resourceType}" -n "${namespace}" -o jsonpath='{range .items[*]}{.status.phase}{"\n"}{end}')"
+    phases="$(oc get "${resourceType}" -n "${namespace}" -o jsonpath='{range .items[*]}{.status.phase}{"\n"}{end}' 2>&1)" || phasesRc=$?
+fi
+if (( phasesRc != 0 )); then
+    echo "FAIL: Could not query ${resourceType} (oc get failed): ${phases}" >&2
+    exit 1
 fi
 
 typeset phase=""

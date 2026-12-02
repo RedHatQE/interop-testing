@@ -40,7 +40,8 @@
       ]
     },
     {
-      "name": "[sig--acm--upgrade] MultiClusterHub reports healthy after upgrade",
+      "name": "[sig--acm--upgrade] MultiClusterHub status phase is Running",
+      "originalName": "[sig--acm--upgrade] MultiClusterHub reports healthy after upgrade",
       "product": "acm",
       "category": "acm--upgrade",
       "labels": [

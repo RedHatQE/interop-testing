@@ -9,7 +9,7 @@ set -euxo pipefail; shopt -s inherit_errexit
 typeset harnessName="${1:?Harness name required (e.g. acm-policy)}"
 
 fail () {
-    echo "FAIL: ${harnessName} harness: $*" >&2
+    echo "FAIL: prerequisites for the ${harnessName} harness: $*" >&2
     exit 1
 }
 
@@ -30,6 +30,6 @@ done
 
 oc whoami >/dev/null 2>&1 || fail "cluster not reachable (oc whoami failed)"
 
-: "PASS: ${harnessName} harness is wired (oc available, cluster reachable, suites at ${tsDir})"
+: "PASS: prerequisites for the ${harnessName} harness are available (oc in PATH, cluster reachable, suites at ${tsDir})"
 
 true

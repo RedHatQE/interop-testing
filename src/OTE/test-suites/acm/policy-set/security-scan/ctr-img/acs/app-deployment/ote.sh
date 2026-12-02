@@ -18,7 +18,13 @@ _propagate_junit () {
     if [[ -s "${SHARED_DIR}/${mergedJunitFile}" ]]; then
         return 0
     fi
-    cp "${junitFile}" "${SHARED_DIR}/" || true
+    if [[ -s "${ARTIFACT_DIR}/${mergedJunitFile}" ]]; then
+        cp "${ARTIFACT_DIR}/${mergedJunitFile}" "${SHARED_DIR}/" || echo "WARNING: Failed to copy merged JUnit report to SHARED_DIR" >&2
+        return 0
+    fi
+    if [[ -f "${junitFile}" ]]; then
+        cp "${junitFile}" "${SHARED_DIR}/" || echo "WARNING: Failed to copy JUnit report to SHARED_DIR" >&2
+    fi
 }
 
 # Suite naming for the JUnit post-processing library: compose its suite-name
@@ -60,6 +66,8 @@ fi
 #     configured with best_effort: true, so a non-zero exit does not block
 #     subsequent Prow test steps from running.
 ################################################################################
+
+typeset _scriptDir; _scriptDir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # cd to writable directory
 cd /tmp/ || { echo "ERROR: Cannot cd to /tmp" >&2; exit 1; }
@@ -250,6 +258,14 @@ function RunTestCase1 () {
         ;;
     esac
     : "Monitoring build: ${latestBuildName}"
+
+    if [[ -n "${latestBuildName}" ]]; then
+        if ! oc wait --for=condition=Complete build/${latestBuildName} -n e2e-opp --timeout=10m; then
+            printf '%s\n' "ERROR: Build ${latestBuildName} in namespace e2e-opp did not complete" >&2
+            case1FailureMsg="Build ${latestBuildName} in namespace e2e-opp did not complete"
+            return 1
+        fi
+    fi
 
     # Wait for deployment (which implicitly waits for build to complete)
     : "Waiting for deployment to be available (timeout: 10m)..."
@@ -533,10 +549,12 @@ function RunTestCase2 () {
     # checked here so a missing secret fails in seconds instead of burning
     # the ACS retry budget on an empty host or password.
     typeset acsHost=""
-    # Run-private credential file: an interrupted earlier run can leave
-    # /tmp/acs-admin-password behind, and a fixed path would let that stale
-    # file satisfy the nonempty check after a failed read.
-    typeset acsPassFile="/tmp/acs-admin-password.$$"
+    # Run-private credential file: a private per-run directory holds the
+    # password so a leftover file from an interrupted run cannot satisfy the
+    # check after a failed read.
+    typeset -g acsPassDir=''
+    acsPassDir="$(mktemp -d /tmp/ote-acs-pass.XXXXXX)" || { echo "ERROR: Could not create temporary directory for ACS password" >&2; return 1; }
+    typeset acsPassFile="${acsPassDir}/acs-admin-password"
     # The secret fields are required to be nonempty JSON strings before they
     # are decoded: a missing field makes jq -r print the literal "null",
     # which is valid base64 and would otherwise decode to nonempty garbage
@@ -554,6 +572,7 @@ function RunTestCase2 () {
         echo "ERROR: The acs-host value in secret stackrox/sensor-tls is empty or not valid base64" >&2
         return 1
     fi
+    typeset -i acsPassFetchRc=0
     ( set +x
       typeset passB64=''
       passB64=$(oc get secret -n stackrox central-htpasswd -o json | /tmp/jq -r 'if ((.data.password // "") | type) == "string" and ((.data.password // "") | length) > 0 then .data.password else "" end') || exit 1
@@ -561,9 +580,10 @@ function RunTestCase2 () {
           exit 1
       fi
       printf '%s' "${passB64}" | base64 -d >"${acsPassFile}" || exit 1
-    ) || true
-    if [[ ! -s "${acsPassFile}" ]]; then
+    ) || acsPassFetchRc=$?
+    if (( acsPassFetchRc != 0 )) || [[ ! -s "${acsPassFile}" ]]; then
         echo "ERROR: Could not read the ACS admin password from secret stackrox/central-htpasswd" >&2
+        rm -rf "${acsPassDir}"
         return 1
     fi
 
@@ -707,13 +727,12 @@ def lastn($d): split("/") | .[-$d:] | join("/");
     if [[ -z "${acsCaFile}" ]]; then
         acsFailureMsg="Could not verify the ACS Central route certificate for ${acsHost} with Central's serving CA (secret stackrox/central-tls), the ingress router CA or the service CA bundle; refusing to send the admin credential over unverified TLS"
         printf '%s\n' "ERROR: ${acsFailureMsg}" >&2
-        rm -f "${acsPassFile}" /tmp/acs-ingress-ca.crt /tmp/acs-central-ca.crt
+        rm -rf "${acsPassDir}" /tmp/acs-ingress-ca.crt /tmp/acs-central-ca.crt
         RecordTestResult "test-acs-integration" "failed" "${acsFailureMsg}" "0"
         return 1
     fi
     typeset -a acsTlsOpts=( --cacert "${acsCaFile}" )
 
-    typeset -i retries=10
     typeset -i retryInterval=30
     # Hard budget for the whole ACS polling phase, covering retry sleeps and
     # page requests alike: a single attempt can walk up to 100 pages with a
@@ -722,7 +741,9 @@ def lastn($d): split("/") | .[-$d:] | join("/");
     # in the phase is capped by the time this budget has left, and exhausting
     # it stops the phase so the failure row is recorded.
     typeset -i acsPhaseBudgetSeconds=600
-    typeset -i acsPhaseDeadline=$(( $(date +%s) + acsPhaseBudgetSeconds ))
+    typeset -i acsPhaseStart=$(date +%s)
+    typeset -i acsPhaseDeadline=$(( acsPhaseStart + acsPhaseBudgetSeconds ))
+    typeset -i maxAttempts=100
     typeset isImageFound=false
     typeset httpdImageJson="" cves="" image="" recordValid=""
     typeset -i matchCount=0
@@ -730,8 +751,12 @@ def lastn($d): split("/") | .[-$d:] | join("/");
 
     : "Waiting for httpd-example image to appear in ACS (max ${acsPhaseBudgetSeconds}s)..."
     typeset -i attempt=0
-    for ((attempt = 1; attempt <= retries; ++attempt)); do
-        : "Attempt ${attempt}/${retries}: Querying ACS for httpd-example image..."
+    for ((attempt = 1; attempt <= maxAttempts; ++attempt)); do
+        if (( $(date +%s) >= acsPhaseDeadline )); then
+            : "ACS polling phase budget exhausted; stopping the wait"
+            break
+        fi
+        : "Attempt ${attempt}/${maxAttempts}: Querying ACS for httpd-example image..."
         # The listing is paged inside the helper: one request answers at most
         # 1000 records, so a single unpaginated query misses the image in a
         # large registry.  A failed listing (including a page walk that ran
@@ -748,7 +773,7 @@ def lastn($d): split("/") | .[-$d:] | join("/");
         if (( matchCount > 1 )); then
             multiMatchCount="${matchCount}"
             cves=''
-            : "Attempt ${attempt}/${retries}: ${matchCount} ACS records match ${deployedRepo}; waiting for a single matching record"
+            : "Attempt ${attempt}/${maxAttempts}: ${matchCount} ACS records match ${deployedRepo}; waiting for a single matching record"
         elif (( matchCount == 1 )); then
             # The record is validated on its own fields, by type: an id must
             # be a non-empty JSON string (a `// ""` read turned a missing id
@@ -768,28 +793,27 @@ def lastn($d): split("/") | .[-$d:] | join("/");
             fi
         fi
 
-        if (( attempt < retries )); then
-            typeset -i sleepRemaining=$(( acsPhaseDeadline - $(date +%s) ))
-            if (( sleepRemaining <= 0 )); then
-                : "ACS polling phase budget exhausted; stopping the wait"
-                break
-            fi
-            (( sleepRemaining > retryInterval )) && sleepRemaining="${retryInterval}"
-            sleep "${sleepRemaining}"
+        typeset -i sleepRemaining=$(( acsPhaseDeadline - $(date +%s) ))
+        if (( sleepRemaining <= 0 )); then
+            : "ACS polling phase budget exhausted; stopping the wait"
+            break
         fi
+        (( sleepRemaining > retryInterval )) && sleepRemaining="${retryInterval}"
+        sleep "${sleepRemaining}"
     done
 
-    rm -f "${acsPassFile}" /tmp/acs-ingress-ca.crt /tmp/acs-central-ca.crt
+    rm -rf "${acsPassDir}" /tmp/acs-ingress-ca.crt /tmp/acs-central-ca.crt
 
     if [ "${isImageFound}" != true ]; then
+        typeset -i elapsed=$(( $(date +%s) - acsPhaseStart ))
         # Name the multi-match condition on exhaustion: a registry that keeps
         # answering with several records is a different fault from a scan that
         # never happened, and the row has to say which one it was.
         if (( multiMatchCount > 1 )); then
-            acsFailureMsg="ACS returned ${multiMatchCount} matching records for ${deployedRepo} after ${acsPhaseBudgetSeconds}s; the check accepts exactly one record"
+            acsFailureMsg="ACS returned ${multiMatchCount} matching records for ${deployedRepo} after ${elapsed}s (${attempt} attempts); the check accepts exactly one record"
             printf '%s\n' "ERROR: ${acsFailureMsg}" >&2
         else
-            acsFailureMsg="ACS did not report the httpd-example image with scan results within ${acsPhaseBudgetSeconds}s"
+            acsFailureMsg="ACS did not report the httpd-example image with scan results within ${elapsed}s (${attempt} attempts)"
             printf '%s\n' "ERROR: ${acsFailureMsg}" >&2
         fi
         return 1
@@ -808,9 +832,7 @@ def lastn($d): split("/") | .[-$d:] | join("/");
 # runs in a shell with cluster credentials: an unreviewed push to the
 # library's main branch must not change this step's behavior.
 typeset _exitTrapVendorDir=''
-typeset _exitTrapScriptDir=''
-_exitTrapScriptDir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-_exitTrapVendorDir="${_exitTrapScriptDir}"
+_exitTrapVendorDir="${_scriptDir}"
 while [[ -n "${_exitTrapVendorDir}" && ! -f "${_exitTrapVendorDir}/vendor/ExitTrap--PostProcessPrep.sh" ]]; do
     [[ "${_exitTrapVendorDir}" == "/" ]] && { _exitTrapVendorDir=''; break; }
     _exitTrapVendorDir="$(dirname "${_exitTrapVendorDir}")"
@@ -860,7 +882,7 @@ trap '{(
     # The credential file is removed before the post-processing helper runs:
     # the helper is external code, and it must not execute while an admin
     # credential sits on disk.
-    rm -f "/tmp/acs-admin-password.$$" /tmp/acs-admin-password
+    rm -rf "${acsPassDir:-}"
     PostProcessJunit
     _propagate_junit
     rm -rf "${policyCollectionDir:-}"

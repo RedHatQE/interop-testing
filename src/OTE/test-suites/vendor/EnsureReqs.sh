@@ -107,7 +107,7 @@ function EnsureReqs () {
                     "${binDir}/${toolName}" --version
                 }
                 ;;
-              (*)   : "Unsupported tool: ${toolName}";;
+              (*)   echo "Unsupported tool: ${toolName}" >&2; return 1;;
             esac
         done 0< <(printf '%s\0' "${toolArr[@]}")
         [[ ":${PATH}:" != *":${binDir}:"* ]] && echo "${binDir}:" 1>&3

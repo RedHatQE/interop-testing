@@ -131,7 +131,11 @@ _propagate_junit () {
     if [[ -s "${SHARED_DIR}/${mergedJunitFile}" ]]; then
         return 0
     fi
-    cp "${junitFile}" "${SHARED_DIR}/" || true
+    if [[ -s "${ARTIFACT_DIR}/${mergedJunitFile}" ]]; then
+        cp "${ARTIFACT_DIR}/${mergedJunitFile}" "${SHARED_DIR}/" || printf '%s\n' "WARNING: failed to copy ${ARTIFACT_DIR}/${mergedJunitFile} to ${SHARED_DIR}/" >&2
+    else
+        cp "${junitFile}" "${SHARED_DIR}/" || printf '%s\n' "WARNING: failed to copy ${junitFile} to ${SHARED_DIR}/" >&2
+    fi
 }
 
 # Load the ExitTrap library for JUnit XML post-processing.  The vendored,
@@ -190,16 +194,13 @@ trap '{(
     GenerateJunit
     PostProcessJunit
     _propagate_junit
+    rm -rf "${policyCloneDir:-}"
     true
 )}' EXIT
 
-cd /tmp/
-# A re-run in the same pod leaves the clone behind and a shallow clone
-# refuses to target a non-empty directory, so clear it first.
-rm -rf /tmp/policy-collection
-git clone --depth 1 https://github.com/stolostron/policy-collection.git
-
-cd policy-collection/deploy/
+policyCloneDir="$(mktemp -d /tmp/policy-collection.XXXXXX)"
+git clone --depth 1 https://github.com/stolostron/policy-collection.git "${policyCloneDir}"
+cd "${policyCloneDir}/deploy"
 
 # Optional step inputs: default them so the script also runs under `set -u`
 # when the step ref or a local run leaves them unset (local runs set only
@@ -332,6 +333,7 @@ fi
 # Wait for Quay registry to be ready (checks operator-deployed Quay)
 typeset -a quayNamespacesArr=(quay openshift-quay quay-enterprise local-quay)
 typeset quayFound=false
+typeset quaySearchIncomplete=false
 typeset -i quayStart=0
 quayStart=$(date +%s)
 typeset ns=''
@@ -348,12 +350,14 @@ for ns in "${quayNamespacesArr[@]}"; do
       : "No QuayRegistry API or objects in namespace ${ns}"
     else
       printf '%s\n' "Warning: could not query QuayRegistry in namespace ${ns} (rc=${quayQueryRc}): ${quayQueryErr}" >&2
+      quaySearchIncomplete=true
     fi
     continue
   fi
   typeset -i quayItemCount=0
   if ! quayItemCount="$(printf '%s' "${quayJson}" | jq '.items | length')"; then
     printf '%s\n' "Warning: could not count QuayRegistry objects in namespace ${ns}; skipping it" >&2
+    quaySearchIncomplete=true
     continue
   fi
   if (( quayItemCount > 0 )); then
@@ -393,7 +397,12 @@ if [[ "${quayFound}" == "false" ]]; then
     RecordResult "quay-registry-available" "passed" "" "$(( $(date +%s) - quayStart ))"
   else
     printf '%s\n' "Warning: no QuayRegistry found in namespaces: ${quayNamespacesArr[*]} after waiting 2 minutes for its creation in local-quay" >&2
-    RecordResult "quay-registry-available" "skipped" "No QuayRegistry found in namespaces: ${quayNamespacesArr[*]} (waited 2 minutes for creation in local-quay)" "$(( $(date +%s) - quayStart ))"
+    if [[ "${quaySearchIncomplete}" == "true" ]]; then
+      RecordResult "quay-registry-available" "failed" "No QuayRegistry found in namespaces: ${quayNamespacesArr[*]} (waited 2 minutes for creation in local-quay) but the search was incomplete due to one or more query failures" "$(( $(date +%s) - quayStart ))"
+      exit 1
+    else
+      RecordResult "quay-registry-available" "skipped" "No QuayRegistry found in namespaces: ${quayNamespacesArr[*]} (waited 2 minutes for creation in local-quay)" "$(( $(date +%s) - quayStart ))"
+    fi
   fi
 fi
 
@@ -594,13 +603,41 @@ ReadStablePolicySet () {
 # gap, deliberately kept apart from explicit policy skips.
 typeset -a requiredPolicySetsArr=( openshift-plus-hub openshift-plus-clusters )
 
+# Fetch the PolicySets JSON once per check cycle, with the same request
+# timeout and retry semantics as the previous per-consumer fetches, so the
+# acceptance check derives both membership and presence from a single
+# snapshot.
+FetchPolicySetsJson () {
+  typeset phase="${1}"
+  typeset setsJson=''
+  typeset -i try=0 rc=0
+  for try in 1 2 3; do
+    if setsJson="$(oc get policysets.policy.open-cluster-management.io -n policies --request-timeout="$(OcRequestTimeout)" -o json)"; then
+      if [[ -n "${setsJson}" ]]; then
+        printf '%s' "${setsJson}"
+        return 0
+      else
+        rc=1
+      fi
+    else
+      rc=$?
+    fi
+    if (( try < 3 )); then
+      printf '[%s] WARNING: could not read PolicySet membership %s (attempt %d/3), retrying\n' "$(date -u +%FT%TZ)" "${phase}" "${try}" >&2
+      sleep 10
+    fi
+  done
+  printf '[%s] ERROR: could not read PolicySet membership %s (rc=%d)\n' "$(date -u +%FT%TZ)" "${phase}" "${rc}" >&2
+  return "${rc}"
+}
+
 # Names of the required openshift-plus PolicySets that are absent from the
-# namespace.  A failed read returns 2 instead of reading as "all present".
+# namespace.  Takes the JSON snapshot as input; a parse failure returns 2
+# instead of reading as "all present".
 RequiredPolicySetsMissing () {
+  typeset setsJson="${1}"
   typeset setsList=''
-  typeset -i listRc=0
-  setsList="$(oc get policysets.policy.open-cluster-management.io -n policies --request-timeout="$(OcRequestTimeout)" -o name)" || listRc=$?
-  if (( listRc != 0 )); then
+  if ! setsList="$(printf '%s' "${setsJson}" | jq -r '.items[]? | "policyset.policy.open-cluster-management.io/" + .metadata.name')"; then
     return 2
   fi
   typeset missing=''
@@ -622,8 +659,7 @@ RequiredPolicySetsMissing () {
 # against the applied PolicySets, which is the only signal that closes the
 # stall-below-final-size race.
 ExpectedPolicyNames () {
-  typeset setsJson=''
-  setsJson="$(oc get policysets.policy.open-cluster-management.io -n policies --request-timeout="$(OcRequestTimeout)" -o json)" || return 1
+  typeset setsJson="${1}"
   if [[ -z "${setsJson}" ]]; then
     return 1
   fi
@@ -648,26 +684,19 @@ ExpectedPolicyNames () {
 # this membership check exists to close.
 ExpectedPolicyNamesRetry () {
   typeset phase="${1}"
+  typeset setsJson=''
   typeset names=''
   typeset -i try=0 rc=0
-  for try in 1 2 3; do
-    if names="$(ExpectedPolicyNames)"; then
-      printf '%s' "${names}"
-      return 0
-    else
-      # $? here is the failed condition's status; after the fi it would be the
-      # if compound's own (successful) status.
-      rc=$?
-    fi
-    if (( try < 3 )); then
-      printf '[%s] WARNING: could not read PolicySet membership %s (attempt %d/3), retrying\n' \
-        "$(date -u +%FT%TZ)" "${phase}" "${try}" >&2
-      sleep 10
-    fi
-  done
-  printf '[%s] ERROR: could not read PolicySet membership %s (rc=%d)\n' \
-    "$(date -u +%FT%TZ)" "${phase}" "${rc}" >&2
-  return "${rc}"
+  if ! setsJson="$(FetchPolicySetsJson "${phase}")"; then
+    rc=$?
+    return "${rc}"
+  fi
+  if ! names="$(ExpectedPolicyNames "${setsJson}")"; then
+    rc=$?
+    printf '[%s] ERROR: could not read PolicySet membership %s (rc=%d)\n' "$(date -u +%FT%TZ)" "${phase}" "${rc}" >&2
+    return "${rc}"
+  fi
+  printf '%s' "${names}"
 }
 
 # Membership the observed set is missing: expected names (minus the skip list)
@@ -741,6 +770,16 @@ while :; do
     exit 1
   fi
   prevCount="${policyCount}"
+  # Budget check before the membership read: the read itself is bounded by
+  # OcRequestTimeout, but the remaining budget must still allow the
+  # following wait and report to complete.
+  typeset -i remainingBeforeExpected=0
+  remainingBeforeExpected=$(( stepDeadline - $(date +%s) - reportReserveSeconds ))
+  if (( remainingBeforeExpected <= 0 )); then
+    printf '[%s] ERROR: no time left in the step budget for another compliance pass\n' "$(date -u +%FT%TZ)" >&2
+    RecordResult "policies-compliant" "failed" "Compliance wait stopped after $(( ($(date +%s) - complianceStart) / 60 )) minutes: the step time budget was exhausted before the policy set stabilized${missingExpectedNote}${complianceSkipNote}" "$(( $(date +%s) - complianceStart ))"
+    exit 1
+  fi
   # Expected bundle membership, read before the pass: a set that is stable at
   # a smaller size than the applied PolicySets list is not a complete
   # deployment, whatever its count.  A read that cannot be completed is
@@ -757,6 +796,13 @@ while :; do
   # a policy replaced by another during the pass leaves the count unchanged
   # while the replacement policy was never waited on.  Capture the identities
   # so the post-pass comparison can tell an unchanged set from a swap.
+  typeset -i remainingBeforePrevSet=0
+  remainingBeforePrevSet=$(( stepDeadline - $(date +%s) - reportReserveSeconds ))
+  if (( remainingBeforePrevSet <= 0 )); then
+    printf '[%s] ERROR: no time left in the step budget for another compliance pass\n' "$(date -u +%FT%TZ)" >&2
+    RecordResult "policies-compliant" "failed" "Compliance wait stopped after $(( ($(date +%s) - complianceStart) / 60 )) minutes: the step time budget was exhausted before the policy set stabilized${missingExpectedNote}${complianceSkipNote}" "$(( $(date +%s) - complianceStart ))"
+    exit 1
+  fi
   if ! prevSet="$(PolicyNameSet)"; then
     RecordResult "policies-compliant" "failed" "Failed to read the policy name set before the compliance pass; the set the wait covers is unknown${complianceSkipNote}" "$(( $(date +%s) - complianceStart ))"
     exit 1
@@ -770,16 +816,39 @@ while :; do
     # compared under another, and the row could pass on evidence the wait
     # never collected.
     typeset -a applyPoliciesArr=()
-    mapfile -t applyPoliciesArr < <(printf '%s\n' "${prevSet}" | sed 's|^|policy/|' | FilterSkippedPolicies)
+    typeset _applyFilterTmp="$(mktemp)"
+    set +e
+    printf '%s\n' "${prevSet}" | sed 's|^|policy/|' | FilterSkippedPolicies > "${_applyFilterTmp}"
+    typeset -a _applyPipeStatus=("${PIPESTATUS[@]}")
+    set -e
+    if (( _applyPipeStatus[2] != 0 )); then
+      printf '[%s] ERROR: failed to filter policy list before the compliance wait (rc=%d)\n' "$(date -u +%FT%TZ)" "${_applyPipeStatus[2]}" >&2
+      RecordResult "policies-compliant" "failed" "Failed to build the filtered policy list for the compliance wait: the filter pipeline failed (rc=${_applyPipeStatus[2]})${complianceSkipNote}" "$(( $(date +%s) - complianceStart ))"
+      rm -f "${_applyFilterTmp}"
+      exit 1
+    fi
+    mapfile -t applyPoliciesArr < "${_applyFilterTmp}"
+    rm -f "${_applyFilterTmp}"
 
     if (( ${#applyPoliciesArr[@]} > 0 )); then
       : "Waiting for ${#applyPoliciesArr[@]} non-skipped polic(ies) to become Compliant…"
+      typeset -i remainingApply=0
+      remainingApply=$(( stepDeadline - $(date +%s) - reportReserveSeconds ))
+      if (( remainingApply <= 0 )); then
+        printf '[%s] ERROR: no time left in the step budget for another compliance pass\n' "$(date -u +%FT%TZ)" >&2
+        RecordResult "policies-compliant" "failed" "Compliance wait stopped after $(( ($(date +%s) - complianceStart) / 60 )) minutes: the step time budget was exhausted before the policy set stabilized${missingExpectedNote}${complianceSkipNote}" "$(( $(date +%s) - complianceStart ))"
+        exit 1
+      fi
+      typeset -i applyWaitTimeout="${remainingApply}"
+      if (( applyWaitTimeout > 2400 )); then
+        applyWaitTimeout=2400
+      fi
       if ! oc wait -n policies \
         --for jsonpath='{.status.compliant}'=Compliant \
         --request-timeout=60s \
-        --timeout=40m "${applyPoliciesArr[@]}"; then
+        --timeout=${applyWaitTimeout}s "${applyPoliciesArr[@]}"; then
         printf '%s\n' "Non-skipped policies failed to become compliant:" >&2
-        RecordResult "policies-compliant" "failed" "Non-skipped policies failed to become compliant within 40 minutes${complianceSkipNote}" "$(( $(date +%s) - complianceStart ))"
+        RecordResult "policies-compliant" "failed" "Non-skipped policies failed to become compliant within the remaining step budget of ${applyWaitTimeout}s${complianceSkipNote}" "$(( $(date +%s) - complianceStart ))"
         # Diagnostics are request-bounded so a failed wait still leaves the
         # step budget time for the EXIT trap to write the JUnit report.
         oc get policies -n policies --request-timeout=30s --ignore-not-found | FilterSkippedPolicies
@@ -793,12 +862,23 @@ while :; do
     fi
   else
     : "No policies to skip: waiting for ALL policies to become Compliant…"
+    typeset -i remainingAll=0
+    remainingAll=$(( stepDeadline - $(date +%s) - reportReserveSeconds ))
+    if (( remainingAll <= 0 )); then
+      printf '[%s] ERROR: no time left in the step budget for another compliance pass\n' "$(date -u +%FT%TZ)" >&2
+      RecordResult "policies-compliant" "failed" "Compliance wait stopped after $(( ($(date +%s) - complianceStart) / 60 )) minutes: the step time budget was exhausted before the policy set stabilized${missingExpectedNote}${complianceSkipNote}" "$(( $(date +%s) - complianceStart ))"
+      exit 1
+    fi
+    typeset -i allWaitTimeout="${remainingAll}"
+    if (( allWaitTimeout > 2400 )); then
+      allWaitTimeout=2400
+    fi
     if ! oc wait policies --all -n policies \
       --for jsonpath='{.status.compliant}'=Compliant \
       --request-timeout=60s \
-      --timeout=40m; then
+      --timeout=${allWaitTimeout}s; then
       printf '%s\n' "Policies failed to become compliant:" >&2
-      RecordResult "policies-compliant" "failed" "Policies failed to become compliant within 40 minutes" "$(( $(date +%s) - complianceStart ))"
+      RecordResult "policies-compliant" "failed" "Policies failed to become compliant within the remaining step budget of ${allWaitTimeout}s" "$(( $(date +%s) - complianceStart ))"
       # Diagnostics are request-bounded so a failed wait still leaves the
       # step budget time for the EXIT trap to write the JUnit report.
       oc get policies -n policies --request-timeout=30s --ignore-not-found
@@ -864,7 +944,19 @@ while :; do
   # evidence while being noncompliant now.  The recheck is a bounded wait
   # over the stable set itself; a failure re-runs the compliance wait.
   typeset -a recheckPoliciesArr=()
-  mapfile -t recheckPoliciesArr < <(printf '%s\n' "${complianceStableSet}" | sed 's|^|policy/|' | FilterSkippedPolicies)
+  typeset _recheckFilterTmp="$(mktemp)"
+  set +e
+  printf '%s\n' "${complianceStableSet}" | sed 's|^|policy/|' | FilterSkippedPolicies > "${_recheckFilterTmp}"
+  typeset -a _recheckPipeStatus=("${PIPESTATUS[@]}")
+  set -e
+  if (( _recheckPipeStatus[2] != 0 )); then
+    printf '[%s] ERROR: failed to filter policy list for the recheck wait (rc=%d)\n' "$(date -u +%FT%TZ)" "${_recheckPipeStatus[2]}" >&2
+    RecordResult "policies-compliant" "failed" "Failed to build the filtered policy list for the recheck wait: the filter pipeline failed (rc=${_recheckPipeStatus[2]})${complianceSkipNote}" "$(( $(date +%s) - complianceStart ))"
+    rm -f "${_recheckFilterTmp}"
+    exit 1
+  fi
+  mapfile -t recheckPoliciesArr < "${_recheckFilterTmp}"
+  rm -f "${_recheckFilterTmp}"
   if (( ${#recheckPoliciesArr[@]} > 0 )); then
     if ! oc wait -n policies \
       --for jsonpath='{.status.compliant}'=Compliant \
@@ -884,9 +976,19 @@ while :; do
   # membership read returned: policies can be applied before the PolicySets
   # are created, and a membership built from a partial PolicySet list would
   # otherwise pass the row without full bundle coverage.
+  # Acceptance check uses a single PolicySets snapshot for both presence
+  # and membership, so the two values cannot come from different API
+  # responses.
+  typeset policySetsJson=''
+  typeset -i policySetsFetchRc=0
+  if ! policySetsJson="$(FetchPolicySetsJson "for the acceptance check")"; then
+    policySetsFetchRc=$?
+    RecordResult "policies-compliant" "failed" "Could not read the PolicySet objects to verify the openshift-plus bundle membership${complianceSkipNote}" "$(( $(date +%s) - complianceStart ))"
+    exit 1
+  fi
   typeset -i requiredSetsRc=0
   typeset missingRequiredSets=''
-  missingRequiredSets="$(RequiredPolicySetsMissing)" || requiredSetsRc=$?
+  missingRequiredSets="$(RequiredPolicySetsMissing "${policySetsJson}")" || requiredSetsRc=$?
   if (( requiredSetsRc == 2 )); then
     RecordResult "policies-compliant" "failed" "Could not read the PolicySet objects to verify the openshift-plus bundle membership${complianceSkipNote}" "$(( $(date +%s) - complianceStart ))"
     exit 1
@@ -897,9 +999,16 @@ while :; do
     policyCount="${complianceStableCount}"
     continue
   fi
+  typeset acceptanceExpectedPolicies=''
+  typeset -i acceptanceExpectedRc=0
+  acceptanceExpectedPolicies="$(ExpectedPolicyNames "${policySetsJson}")" || acceptanceExpectedRc=$?
+  if (( acceptanceExpectedRc != 0 )); then
+    RecordResult "policies-compliant" "failed" "Could not read PolicySet membership for the acceptance check; the stable set cannot be compared against the applied PolicySets${complianceSkipNote}" "$(( $(date +%s) - complianceStart ))"
+    exit 1
+  fi
   typeset missingPolicies=''
   typeset -i missingRc=0
-  missingPolicies="$(MissingExpectedPolicies "${expectedPolicies}" "${complianceStableSet}")" || missingRc=$?
+  missingPolicies="$(MissingExpectedPolicies "${acceptanceExpectedPolicies}" "${complianceStableSet}")" || missingRc=$?
   if (( missingRc == 2 )); then
     RecordResult "policies-compliant" "failed" "The PolicySet membership comparison failed; only a successful comparison with no missing policies may pass${complianceSkipNote}" "$(( $(date +%s) - complianceStart ))"
     exit 1
@@ -910,7 +1019,7 @@ while :; do
     policyCount="${complianceStableCount}"
     continue
   fi
-  if [[ -n "${expectedPolicies}" ]]; then
+  if [[ -n "${acceptanceExpectedPolicies}" ]]; then
     complianceStabilityNote="${policyCount} policies, same name set as the compliance pass, expected PolicySet membership covered, unchanged across ${compliancePollTarget} consecutive ${compliancePollIntervalSeconds}s polls"
   else
     # The read succeeded and listed no policies.  The required-PolicySet

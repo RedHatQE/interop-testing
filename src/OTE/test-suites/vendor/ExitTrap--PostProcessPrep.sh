@@ -1,8 +1,7 @@
 #!/bin/bash
 # VENDORED COPY (see vendor/README.md in this repository): this file is
 # loaded with `source`, not eval'd from a remote URL, so BASH_SOURCE[0]
-# names this file and the sibling EnsureReqs.sh resolves correctly.  The
-# usage header below still describes the upstream remote-fetch pattern.
+# names this file and the sibling EnsureReqs.sh resolves correctly.
 function ExitTrap--PostProcessPrep () {(
 ################################################################################
 #   Exit Trap for CI Operator Step that executes the actual Test Cases.
@@ -20,15 +19,13 @@ function ExitTrap--PostProcessPrep () {(
 #       subsequent Step.
 #
 #   Usage:
-#       eval "$(
-#           typeset -a _fURL=()
-#           type -t wget 1>/dev/null && _fURL=(wget -nv -O-) || _fURL=(curl -fsSL)
-#           "${_fURL[@]}" \
-#       https://<urlAuthToRawContent>/<urlPathToRawContents...>\
-#       <repoPaths...>/ExitTrap--PostProcessPrep.sh
-#       )"; trap '
+#       source "$(dirname "${BASH_SOURCE[0]}")/vendor/ExitTrap--PostProcessPrep.sh"
+#       trap '
 #           ExitTrap--PostProcessPrep jUnit--<unique-merge-filename>.xml
 #       ' EXIT
+#
+#       Note: the upstream remote-fetch eval pattern is intentionally not
+#       supported by this vendored copy.
 #
 #   Required Env. Var. from Step Configuration:
 #       LP_IO__ET_PPP__NEW_TS_NAME
@@ -43,6 +40,7 @@ function ExitTrap--PostProcessPrep () {(
 #       SHARED_DIR
 ################################################################################
     set -euxo pipefail; shopt -s inherit_errexit
+    if [[ -z "${ARTIFACT_DIR:-}" ]]; then echo 'WARNING: ARTIFACT_DIR is not set; skipping junit merge' >&2; return 1; fi
     typeset mergedFN="${1:-jUnit.xml}"; (($#)) && shift
 
     typeset resultFile=''
