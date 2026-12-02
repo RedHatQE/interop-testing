@@ -1,7 +1,9 @@
 #!/bin/bash
 # Utility: Check that a Kubernetes resource reports the expected status phase.
 # Each resource's phase is compared as a complete value: an expected status of
-# `Run` does not match a phase of `Running`.
+# `Run` does not match a phase of `Running`, and a phase that itself contains
+# a space (`Not Running`) is kept as one value by reading the phases
+# newline-separated.
 set -euxo pipefail; shopt -s inherit_errexit
 
 typeset resourceType="${1:?Resource type required (e.g., multiclusterhub)}"
@@ -10,22 +12,23 @@ typeset namespace="${3:--A}"  # Default to all namespaces
 
 typeset phases=""
 if [[ "${namespace}" == "-A" ]]; then
-    phases="$(oc get "${resourceType}" -A -o jsonpath='{.items[*].status.phase}')"
+    phases="$(oc get "${resourceType}" -A -o jsonpath='{range .items[*]}{.status.phase}{"\n"}{end}')"
 else
-    phases="$(oc get "${resourceType}" -n "${namespace}" -o jsonpath='{.items[*].status.phase}')"
+    phases="$(oc get "${resourceType}" -n "${namespace}" -o jsonpath='{range .items[*]}{.status.phase}{"\n"}{end}')"
 fi
 
 typeset phase=""
 typeset found=""
-for phase in ${phases}; do
+while IFS= read -r phase; do
+    [[ -z "${phase}" ]] && continue
     if [[ "${phase}" == "${expectedStatus}" ]]; then
         found=1
         break
     fi
-done
+done <<<"${phases}"
 
 if [[ -z "${found}" ]]; then
-    echo "FAIL: ${resourceType} does not have status: ${expectedStatus} (phases: ${phases:-<none>})" >&2
+    echo "FAIL: ${resourceType} does not have status: ${expectedStatus} (phases: ${phases//$'\n'/, })" >&2
     exit 1
 fi
 

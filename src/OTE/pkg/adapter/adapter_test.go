@@ -124,6 +124,10 @@ func TestToSpec_TimeoutParsing(t *testing.T) {
 		{"30m", true, 30 * time.Minute},
 		{"2h", true, 2 * time.Hour},
 		{"invalid", false, 0},
+		// Zero and negative durations parse but expire the run context at
+		// once, so they are rejected like unparsable values.
+		{"0s", false, 0},
+		{"-5m", false, 0},
 	}
 
 	for _, tt := range tests {
@@ -330,6 +334,40 @@ func TestRunScenario_PreservesShellExpressions(t *testing.T) {
 	}
 }
 
+func TestRunScenario_ScenarioEnvOverridesTSDir(t *testing.T) {
+	// A scenario-level OTE__TS__DIR override must drive the placeholder
+	// expansion and the child environment alike: expansion must not silently
+	// use the parent's value while the child sees the override.
+	tsDir := t.TempDir()
+	parentDir := t.TempDir()
+
+	orig := os.Getenv("OTE__TS__DIR")
+	t.Cleanup(func() {
+		if orig != "" {
+			os.Setenv("OTE__TS__DIR", orig)
+		} else {
+			os.Unsetenv("OTE__TS__DIR")
+		}
+	})
+	os.Setenv("OTE__TS__DIR", parentDir)
+
+	sc := ScenarioSpec{
+		Name:    "[sig-test] scenario env tsdir override",
+		Product: "prod",
+		Command: []string{"printf", "%s", "${OTE__TS__DIR}"},
+		WorkDir: "${OTE__TS__DIR}",
+		Env:     map[string]string{"OTE__TS__DIR": tsDir},
+	}
+
+	result := runScenario(context.Background(), sc)
+	if result.Result != et.ResultPassed {
+		t.Fatalf("expected passed, got %v: %s", result.Result, result.Error)
+	}
+	if got := strings.TrimSpace(result.Output); got != tsDir {
+		t.Errorf("scenario env override not used for expansion: got %q, want %q", got, tsDir)
+	}
+}
+
 func TestRunScenario_OTETSDirValidation(t *testing.T) {
 	// This test verifies that when OTE__TS__DIR is not set, the fallback mechanism
 	// kicks in and allows scenarios with workDir to run successfully.
@@ -482,6 +520,27 @@ func TestRunScenario_ParallelExpansionNoEnvRace(t *testing.T) {
 		if got := strings.TrimSpace(r.Output); got != want {
 			t.Errorf("scenario %d: expansion got %q, want %q", i, got, want)
 		}
+	}
+}
+
+func TestBuildSpecsByProduct_UnknownKeyRejected(t *testing.T) {
+	// An unknown manifest key is a build error, not a silently ignored
+	// field: a typo would otherwise drop data without a trace.
+	_, err := BuildSpecsByProduct([]byte(`{
+		"scenarios": [
+			{
+				"name": "[sig-test] unknown key",
+				"product": "prod",
+				"labes": ["SMOKE"],
+				"command": ["true"]
+			}
+		]
+	}`))
+	if err == nil {
+		t.Fatal("expected error for unknown manifest key")
+	}
+	if !strings.Contains(err.Error(), "labes") {
+		t.Errorf("expected the error to name the unknown key, got: %v", err)
 	}
 }
 

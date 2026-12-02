@@ -104,10 +104,14 @@ set -euo pipefail
 
 echo "INFO: Checking for ACM PolicySet CRD..."
 
-if ! oc get crd policysets.policy.open-cluster-management.io &>/dev/null; then
-    echo "SKIP: PolicySet CRD not found (policy framework not installed)"
-    exit 200
-fi
+crdOut="$(oc get crd policysets.policy.open-cluster-management.io 2>&1)" || {
+    if grep -q "NotFound" <<<"${crdOut}"; then
+        echo "SKIP: PolicySet CRD not found (policy framework not installed)"
+        exit 200
+    fi
+    echo "FAIL: CRD query failed: ${crdOut}"
+    exit 1
+}
 
 echo "PASS: PolicySet CRD is installed"
 exit 0

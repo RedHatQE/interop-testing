@@ -62,10 +62,14 @@ func getTestSuitesDir() string {
 
 // ScenarioSpec is one test, defined entirely in JSON.
 type ScenarioSpec struct {
-	Name     string   `json:"name"`               // OTE test name, e.g. "[sig-acm-policy] ..."
-	Product  string   `json:"product"`            // routes the spec to an extension (acm|quay|acs|odf|cnv)
-	Category string   `json:"category,omitempty"` // -> tags["category"] (functional area)
-	Labels   []string `json:"labels,omitempty"`   // scenario/depth labels, e.g. OPP, ACM-VIRT, SMOKE
+	Name string `json:"name"` // OTE test name, e.g. "[sig-acm-policy] ..."
+	// OriginalName records the previous name when a test is renamed, so the
+	// OTE `update` metadata command accepts the rename (it refuses silent
+	// removals).
+	OriginalName string   `json:"originalName,omitempty"`
+	Product      string   `json:"product"`            // routes the spec to an extension (acm|quay|acs|odf|cnv)
+	Category     string   `json:"category,omitempty"` // -> tags["category"] (functional area)
+	Labels       []string `json:"labels,omitempty"`   // scenario/depth labels, e.g. OPP, ACM-VIRT, SMOKE
 
 	// Tags are arbitrary extra key/value tags merged into the spec's tags
 	// (e.g. {"tier":"0","owner":"interop-qe"}). "product" and "category" are
@@ -88,6 +92,19 @@ type Manifest struct {
 	Scenarios []ScenarioSpec `json:"scenarios"`
 }
 
+// decodeManifest decodes a scenario manifest strictly: an unknown key is a
+// build error instead of a silently ignored field (a typo like "labes" would
+// otherwise drop a scenario's labels without a trace).
+func decodeManifest(b []byte) (*Manifest, error) {
+	var m Manifest
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&m); err != nil {
+		return nil, err
+	}
+	return &m, nil
+}
+
 // BuildSpecsByProductFS walks a filesystem (e.g. the embedded per-product
 // scenario tree), merges every *.json manifest it finds, and returns specs
 // grouped by product. Each product's directory owns its scenarios.json.
@@ -104,8 +121,9 @@ func BuildSpecsByProductFS(fsys fs.FS) (map[string]et.ExtensionTestSpecs, error)
 		if err != nil {
 			return fmt.Errorf("reading %s: %w", p, err)
 		}
-		var m Manifest
-		if err := json.Unmarshal(b, &m); err != nil {
+		var m *Manifest
+		m, err = decodeManifest(b)
+		if err != nil {
 			return fmt.Errorf("parsing %s: %w", p, err)
 		}
 		merged = append(merged, m.Scenarios...)
@@ -119,8 +137,8 @@ func BuildSpecsByProductFS(fsys fs.FS) (map[string]et.ExtensionTestSpecs, error)
 
 // BuildSpecsByProduct parses a single manifest and returns specs grouped by product.
 func BuildSpecsByProduct(data []byte) (map[string]et.ExtensionTestSpecs, error) {
-	var m Manifest
-	if err := json.Unmarshal(data, &m); err != nil {
+	m, err := decodeManifest(data)
+	if err != nil {
 		return nil, fmt.Errorf("parsing scenarios manifest: %w", err)
 	}
 	return buildSpecs(m.Scenarios)
@@ -179,6 +197,13 @@ func toSpec(sc ScenarioSpec) (*et.ExtensionTestSpec, error) {
 		if err != nil {
 			return nil, fmt.Errorf("invalid timeout %q: %w", sc.Timeout, err)
 		}
+		// time.ParseDuration accepts zero and negative values; a non-positive
+		// timeout would expire the run context at once and fail the scenario
+		// before the command starts.  Reject it at build time like an
+		// unparsable one.  Use an empty timeout for "no timeout".
+		if d <= 0 {
+			return nil, fmt.Errorf("invalid timeout %q: must be positive", sc.Timeout)
+		}
 		timeout = d
 	}
 
@@ -188,13 +213,14 @@ func toSpec(sc ScenarioSpec) (*et.ExtensionTestSpec, error) {
 	}
 
 	spec := &et.ExtensionTestSpec{
-		Name:        sc.Name,
-		Labels:      sets.New(sc.Labels...),
-		Tags:        tags,
-		Lifecycle:   lifecycle(sc.Lifecycle),
-		Timeout:     timeout,
-		Run:         run,
-		RunParallel: run,
+		Name:         sc.Name,
+		OriginalName: sc.OriginalName,
+		Labels:       sets.New(sc.Labels...),
+		Tags:         tags,
+		Lifecycle:    lifecycle(sc.Lifecycle),
+		Timeout:      timeout,
+		Run:          run,
+		RunParallel:  run,
 	}
 	if sc.Include != "" {
 		spec.Include(sc.Include) // environment gating (CEL)
@@ -264,11 +290,19 @@ func runScenario(ctx context.Context, sc ScenarioSpec) *et.ExtensionTestResult {
 	}
 
 	// Resolve OTE__TS__DIR first (before any expansion), so it's available for
-	// both command arg expansion and workDir expansion.
-	tsDir := getTestSuitesDir()
+	// both command arg expansion and workDir expansion.  A scenario-level env
+	// override wins: the same resolved value is used for the placeholder
+	// expansion and injected into the child environment, so a script cannot
+	// execute from one asset tree and load helpers from another.
+	tsDir := ""
+	if v, ok := sc.Env["OTE__TS__DIR"]; ok && v != "" {
+		tsDir = v
+	} else {
+		tsDir = getTestSuitesDir()
+	}
 	if tsDir == "" && (sc.WorkDir != "" || len(sc.Command) > 0) {
 		return result(sc, start, time.Now(), et.ResultFailed,
-			"", "OTE__TS__DIR could not be determined (not set and executable path unavailable)")
+			"", "OTE__TS__DIR could not be determined (not set, no scenario override, and executable path unavailable)")
 	}
 
 	// Expand the adapter-owned asset placeholder in command args and workDir

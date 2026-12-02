@@ -106,6 +106,14 @@ func main() {
 
 		ext := e.NewExtension(p.product, "layered-product", p.name)
 
+		// The "[sig--acm--e2e] ACM+Virt harness is wired" scenario was removed
+		// when the ACM catalog was corrected to its real test set; the OTE
+		// update command refuses silent removals, so the removal is recorded
+		// here explicitly.
+		if p.product == "acm" {
+			ext.IgnoreObsoleteTests("[sig--acm--e2e] ACM+Virt harness is wired")
+		}
+
 		// Register curated preset suites with automatic `preset//<lp>//` prefix.
 		for _, s := range p.presets {
 			var qualifiers []string
@@ -159,6 +167,21 @@ func main() {
 
 		ext.AddSpecs(productSpecs)
 		registry.Register(ext)
+	}
+
+	// A scenario whose "product" matches no registered entry would never
+	// reach any extension: it silently disappears from the catalog and from
+	// the update snapshots (a typo like "quya" reads as a missing product).
+	// Fail at startup instead.
+	registered := map[string]bool{}
+	for _, p := range products {
+		registered[p.product] = true
+	}
+	for product := range specs {
+		if !registered[product] {
+			fmt.Fprintf(os.Stderr, "scenarios found for unregistered product %q (no entry in the products list of main.go)\n", product)
+			os.Exit(1)
+		}
 	}
 
 	root := &cobra.Command{

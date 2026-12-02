@@ -18,14 +18,19 @@ LDFLAGS := -X '$(OTE_PKG)/pkg/version.CommitFromGit=$(GIT_COMMIT)' \
            -X '$(OTE_PKG)/pkg/version.BuildDate=$(BUILD_DATE)' \
            -X '$(OTE_PKG)/pkg/version.GitTreeState=$(GIT_TREE_STATE)'
 
-.PHONY: build test list validate clean
+.PHONY: build test test-suite list validate clean
 
 build:
 	# GO_COMPLIANCE_POLICY="exempt_all" is for test binaries only (disables FIPS
 	# policies for this compile); do not set it globally.
 	GO_COMPLIANCE_POLICY="exempt_all" go build -ldflags "$(LDFLAGS)" -o $(BINARY) ./cmd/ote--interop/...
 
-test: build
+# Unit tests (adapter: timeouts, TERM traps, skip exit code, expansion).
+test:
+	go test ./...
+
+# Cluster-facing smoke: runs a real suite against the current kubeconfig.
+test-suite: build
 	./$(BINARY) run-suite preset//acm//opp
 
 list: build

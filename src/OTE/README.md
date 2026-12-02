@@ -135,6 +135,7 @@ A `ScenarioSpec`:
 | Field            | Type              | Required | Meaning                                                                                       |
 |------------------|-------------------|----------|-----------------------------------------------------------------------------------------------|
 | `name`           | string            | ✅       | OTE test name. Convention: `[sig--<product>--<area>] description`.                           |
+| `originalName`   | string            |          | Previous name when a test is renamed; the OTE `update` command refuses silent removals.      |
 | `product`        | string            | ✅       | Routes the spec to a component (`acm`,`quay`,`acs`,`odf`,`cnv`). → tag `product`.            |
 | `category`       | string            |          | Functional area. → tag `category`. **Convention:** use `--` separator (`acm--policy`, not `acm-policy`). |
 | `labels`         | []string          |          | Membership flags: scenario (`OPP`,`ACM-VIRT`), depth (`SMOKE`), product (`QUAY-E2E`, …).     |
@@ -239,7 +240,7 @@ Suites are **dynamically generated** at runtime from scenario metadata. Here are
 | **Preset** | `preset//acm//policy--smoke`                            | `(tags["category"] == "acm--policy") && labels.exists(l, (l == "SMOKE"))`        |
 | **Tag**    | `tag//acm//category//acm--upgrade`                      | `tags["category"] == "acm--upgrade"`                                             |
 | **Tag**    | `tag//acm//category//acm--policy`                       | `tags["category"] == "acm--policy"`                                              |
-| **Tag**    | `tag//acm//TestGroup//policy-set/opp-bundle/deployment` | `tags["TestGroup"] == "policy-set/opp-bundle/deployment"`                        |
+| **Tag**    | `tag//acm//TestGroup//policy-set/opp-bundle/deployment` | `"TestGroup" in tags && tags["TestGroup"] == "policy-set/opp-bundle/deployment"` |
 | **Label**  | `label//OPP`                                            | `labels.exists(l, (l == "OPP"))`                                                 |
 | **Label**  | `label//SMOKE`                                          | `labels.exists(l, (l == "SMOKE"))`                                               |
 
@@ -274,8 +275,9 @@ GO_COMPLIANCE_POLICY="exempt_all" go build -ldflags "$(LDFLAGS)" -o ote--interop
 `GO_COMPLIANCE_POLICY="exempt_all"` disables FIPS policies for this test
 binary — **do not set it globally**.
 
-Other targets: `make clean`, `make test` (runs the default suite),
-`make list`, `make validate` (info + list tests + list suites).
+Other targets: `make clean`, `make test` (Go unit tests), `make test-suite`
+(cluster-facing smoke run), `make list`, `make validate` (info + list tests +
+list suites).
 
 ---
 

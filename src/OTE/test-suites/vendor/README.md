@@ -1,0 +1,30 @@
+# Vendored JUnit post-processing helpers
+
+The `ote.sh` scenario scripts post-process their JUnit XML through the
+`ExitTrap--PostProcessPrep` helper from
+[RedHatQE/OpenShift-LP-QE--Tools](https://github.com/RedHatQE/OpenShift-LP-QE--Tools).
+The helper runs in a shell that holds cluster credentials, so the scripts load
+this vendored, reviewed copy instead of downloading unreviewed code from a
+moving branch at runtime.
+
+| File | Upstream path | Pinned commit |
+|------|---------------|---------------|
+| `ExitTrap--PostProcessPrep.sh` | `libs/bash/ci-operator/interop/common/ExitTrap--PostProcessPrep.sh` | `2420b542141e9009f29ce02551244ebc43ed7060` |
+| `EnsureReqs.sh` | `libs/bash/common/EnsureReqs.sh` | `f63f1f606b1d76f6ef2a3e78b4ec1ad7362d4fac` |
+
+A `# shellcheck disable=` directive may be prepended to a vendored file to
+keep local shellcheck runs clean; that is the only other permitted change.
+
+The vendored files carry these local modifications, and no others:
+
+- `ExitTrap--PostProcessPrep.sh` sources the sibling vendored `EnsureReqs.sh`
+  instead of downloading it from the upstream `main` branch.
+- `EnsureReqs.sh` downloads the pinned `yq` release (`v4.44.3`) instead of
+  whatever `latest` points at.
+
+`EnsureReqs.sh` installs missing tools (yq) from upstream release pages when
+they are not on `PATH`.  The container image (`image/container/Dockerfile.ci`)
+ships a pinned `yq`, so no unpinned download happens in CI.
+
+To update a vendored file: fetch it from a reviewed upstream commit, re-apply
+the single modification above (ExitTrap only), and update the pin table.

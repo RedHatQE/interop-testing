@@ -16,7 +16,7 @@ Reusable test utility scripts referenced by scenario JSON files via `${OTE__TS__
 
 ```json
 {
-  "name": "[sig--acm--e2e] ACM managed cluster import workflow succeeds",
+  "name": "[sig--acm--e2e] a managed cluster exists",
   "command": [
     "bash",
     "${OTE__TS__DIR}/utils/check-resource-exists.sh",

@@ -33,7 +33,8 @@
     "environmentSelector": {}
   },
   {
-    "name": "[sig--cnv--network] a VM attaches to a secondary network",
+    "name": "[sig--cnv--network] secondary network attachment API is installed",
+    "originalName": "[sig--cnv--network] a VM attaches to a secondary network",
     "labels": {
       "CNV-E2E": {}
     },

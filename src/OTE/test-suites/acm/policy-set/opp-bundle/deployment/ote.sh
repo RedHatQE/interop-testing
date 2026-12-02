@@ -134,17 +134,30 @@ _propagate_junit () {
     cp "${junitFile}" "${SHARED_DIR}/" || true
 }
 
-# Load ExitTrap library for JUnit XML post-processing at script level.
-# The URL is pinned to a commit, not a moving branch: this code runs in a
-# shell with cluster credentials, so an unreviewed push to the library's
-# main branch must not change this step's behavior.
-# (must be loaded before trap can fire to avoid secondary errors).
-eval "$(
-    typeset -a _fURL=()
-    type -t wget 1>/dev/null && _fURL=(wget -nv -O-) || _fURL=(curl -fsSL)
-    "${_fURL[@]}" \
-        https://raw.githubusercontent.com/RedHatQE/OpenShift-LP-QE--Tools/2420b542141e9009f29ce02551244ebc43ed7060/libs/bash/ci-operator/interop/common/ExitTrap--PostProcessPrep.sh
-)"
+# Load the ExitTrap library for JUnit XML post-processing.  The vendored,
+# reviewed copy next to the test-suites root is preferred (see
+# test-suites/vendor/README.md); the pinned-commit download is only a fallback
+# for layouts without the vendor directory.  The pin exists because this code
+# runs in a shell with cluster credentials: an unreviewed push to the
+# library's main branch must not change this step's behavior.
+typeset _exitTrapVendorDir=''
+typeset _exitTrapScriptDir=''
+_exitTrapScriptDir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+_exitTrapVendorDir="${_exitTrapScriptDir}"
+while [[ -n "${_exitTrapVendorDir}" && ! -f "${_exitTrapVendorDir}/vendor/ExitTrap--PostProcessPrep.sh" ]]; do
+    [[ "${_exitTrapVendorDir}" == "/" ]] && { _exitTrapVendorDir=''; break; }
+    _exitTrapVendorDir="$(dirname "${_exitTrapVendorDir}")"
+done
+if [[ -n "${_exitTrapVendorDir}" ]]; then
+    source "${_exitTrapVendorDir}/vendor/ExitTrap--PostProcessPrep.sh"
+else
+    eval "$(
+        typeset -a _fURL=()
+        type -t wget 1>/dev/null && _fURL=(wget -nv -O-) || _fURL=(curl -fsSL)
+        "${_fURL[@]}" \
+            https://raw.githubusercontent.com/RedHatQE/OpenShift-LP-QE--Tools/2420b542141e9009f29ce02551244ebc43ed7060/libs/bash/ci-operator/interop/common/ExitTrap--PostProcessPrep.sh
+    )"
+fi
 
 # Post-process the JUnit XML for Component Readiness routing.  This runs from
 # the EXIT trap, which clears errexit first, so the helper is called
@@ -328,7 +341,7 @@ for ns in "${quayNamespacesArr[@]}"; do
   # empty-list answers are expected, and those stay quiet.
   typeset quayJson="" quayQueryErr=""
   typeset -i quayQueryRc=0
-  quayJson="$(oc get quayregistry -n "${ns}" -o json 2>&1)" || quayQueryRc=$?
+  quayJson="$(oc get quayregistry -n "${ns}" --request-timeout=60s -o json 2>&1)" || quayQueryRc=$?
   if (( quayQueryRc != 0 )); then
     quayQueryErr="${quayJson}"
     if [[ "${quayQueryErr}" == *"doesn't have a resource type"* || "${quayQueryErr}" == *"No resources found"* ]]; then
@@ -349,8 +362,11 @@ for ns in "${quayNamespacesArr[@]}"; do
       --for condition=Available=True \
       --timeout=10m; then
       RecordResult "quay-registry-available" "failed" "QuayRegistry in namespace ${ns} did not become Available within 10 minutes" "$(( $(date +%s) - quayStart ))"
-      oc get quayregistry --all -n "${ns}" --ignore-not-found -o yaml
-      oc describe quayregistry --all -n "${ns}"
+      # Diagnostics: the resource type without a name lists the namespace's
+      # registries (`--all` is not a supported `oc get` form here), and each
+      # command is best effort so one failure does not suppress the next.
+      oc get quayregistry -n "${ns}" --ignore-not-found -o yaml || true
+      oc describe quayregistry -n "${ns}" || true
       exit 1
     fi
     RecordResult "quay-registry-available" "passed" "" "$(( $(date +%s) - quayStart ))"
@@ -359,8 +375,26 @@ for ns in "${quayNamespacesArr[@]}"; do
   fi
 done
 if [[ "${quayFound}" == "false" ]]; then
-  printf '%s\n' "Warning: no QuayRegistry found in namespaces: ${quayNamespacesArr[*]}" >&2
-  RecordResult "quay-registry-available" "skipped" "No QuayRegistry found in namespaces: ${quayNamespacesArr[*]}" "$(( $(date +%s) - quayStart ))"
+  # The list above ran moments after deploy.sh made the openshift-plus
+  # policies compliant, and the Quay policy may still be creating the
+  # QuayRegistry: an empty list is not yet absence.  Wait bounded for its
+  # creation in the namespace the openshift-plus policies target (Best
+  # Practices: `oc wait --for=create`; plain condition waits fail fast on
+  # NotFound), and only record the skip when nothing appears.
+  if oc wait quayregistry --all -n local-quay --for=create --timeout=120s 1>/dev/null 2>&1; then
+    if ! oc wait quayregistry --all -n local-quay \
+      --for condition=Available=True \
+      --timeout=10m; then
+      RecordResult "quay-registry-available" "failed" "QuayRegistry in namespace local-quay did not become Available within 10 minutes" "$(( $(date +%s) - quayStart ))"
+      oc get quayregistry -n local-quay --ignore-not-found -o yaml || true
+      oc describe quayregistry -n local-quay || true
+      exit 1
+    fi
+    RecordResult "quay-registry-available" "passed" "" "$(( $(date +%s) - quayStart ))"
+  else
+    printf '%s\n' "Warning: no QuayRegistry found in namespaces: ${quayNamespacesArr[*]} after waiting 2 minutes for its creation in local-quay" >&2
+    RecordResult "quay-registry-available" "skipped" "No QuayRegistry found in namespaces: ${quayNamespacesArr[*]} (waited 2 minutes for creation in local-quay)" "$(( $(date +%s) - quayStart ))"
+  fi
 fi
 
 # ── LPC_LP_OPP__ACM_PS__SKIP_POLICIES handling ──────────────────────────────────────────
@@ -810,6 +844,20 @@ while :; do
     continue
   fi
   policyCount="${complianceStableCount}"
+  # The membership the coverage check uses was read before the pass, so a
+  # PolicySet applied during the pass is not in it: its policies could stay
+  # absent through the stability window and the row would be accepted with them
+  # missing.  Re-read the membership, and wait again when it changed.
+  typeset refreshedPolicies=''
+  if ! refreshedPolicies="$(ExpectedPolicyNamesRetry "after the compliance pass")"; then
+    RecordResult "policies-compliant" "failed" "Could not re-read PolicySet membership after the compliance pass; the pass may have run against an older bundle${complianceSkipNote}" "$(( $(date +%s) - complianceStart ))"
+    exit 1
+  fi
+  if [[ "${refreshedPolicies}" != "${expectedPolicies}" ]]; then
+    : "PolicySet membership changed during the pass; re-running the compliance wait"
+    continue
+  fi
+
   # Recheck compliance on the final snapshot: the wait above only proves the
   # state at the time it ran, so a policy deleted and recreated under the
   # same name (same name set, new object) could otherwise reuse the pass's
@@ -826,19 +874,6 @@ while :; do
       policyCount="${complianceStableCount}"
       continue
     fi
-  fi
-  # The membership the coverage check uses was read before the pass, so a
-  # PolicySet applied during the pass is not in it: its policies could stay
-  # absent through the stability window and the row would be accepted with them
-  # missing.  Re-read the membership, and wait again when it changed.
-  typeset refreshedPolicies=''
-  if ! refreshedPolicies="$(ExpectedPolicyNamesRetry "after the compliance pass")"; then
-    RecordResult "policies-compliant" "failed" "Could not re-read PolicySet membership after the compliance pass; the pass may have run against an older bundle${complianceSkipNote}" "$(( $(date +%s) - complianceStart ))"
-    exit 1
-  fi
-  if [[ "${refreshedPolicies}" != "${expectedPolicies}" ]]; then
-    : "PolicySet membership changed during the pass; re-running the compliance wait"
-    continue
   fi
   # The gate is complete only when the set is stable, covers the names the
   # pass covered, is compliant on the final snapshot, and carries every

@@ -231,10 +231,24 @@ function RunTestCase1 () {
     oc get po -n e2e-opp || true
     oc get deployment -n e2e-opp || true
 
-    # Trigger build if needed
+    # Trigger a build when there is none to reuse: a rerun finds the previous
+    # run's build, and a Failed, Cancelled or Errored build must be replaced
+    # (waiting on it would only burn the deployment timeout), while a Complete
+    # or in-flight build can be monitored as-is.
     typeset latestBuildName=""
+    typeset latestBuildPhase=""
     latestBuildName=$(oc get builds -n e2e-opp --sort-by=.metadata.creationTimestamp -o jsonpath='{.items[-1].metadata.name}' || echo "")
-    [ -z "${latestBuildName}" ] && { latestBuildName=$(oc start-build httpd-example -n e2e-opp -o name | cut -d'/' -f2) || return 1; }
+    if [ -n "${latestBuildName}" ]; then
+        latestBuildPhase=$(oc get build "${latestBuildName}" -n e2e-opp -o jsonpath='{.status.phase}' || echo "")
+    fi
+    case "${latestBuildPhase}" in
+      Complete|New|Pending|Running)
+        : "Reusing build ${latestBuildName} (phase: ${latestBuildPhase})"
+        ;;
+      *)
+        latestBuildName=$(oc start-build httpd-example -n e2e-opp -o name | cut -d'/' -f2) || return 1
+        ;;
+    esac
     : "Monitoring build: ${latestBuildName}"
 
     # Wait for deployment (which implicitly waits for build to complete)
@@ -425,6 +439,13 @@ sys.stdout.write('\n'.join(sorted(digests)))
 # page cap and reports that as a failed request.  The matching records are
 # written as one JSON array; a failed request returns nonzero without output.
 AcsListMatchingImages () {
+    # The walk runs with xtrace disabled for its whole body: a full page
+    # carries up to 1000 image records, and the pageJson assignment trace
+    # plus every jq pipeline would print the entire page into the trace log
+    # several times per attempt.  This function runs inside a
+    # command-substitution subshell, so the caller's trace settings are
+    # unaffected.  Page counts and errors are what the trace needs.
+    set +x
     typeset host="${1}"; shift
     typeset passFile="${1}"; shift
     typeset filter="${1}"; shift
@@ -512,7 +533,10 @@ function RunTestCase2 () {
     # checked here so a missing secret fails in seconds instead of burning
     # the ACS retry budget on an empty host or password.
     typeset acsHost=""
-    typeset acsPassFile="/tmp/acs-admin-password"
+    # Run-private credential file: an interrupted earlier run can leave
+    # /tmp/acs-admin-password behind, and a fixed path would let that stale
+    # file satisfy the nonempty check after a failed read.
+    typeset acsPassFile="/tmp/acs-admin-password.$$"
     # The secret fields are required to be nonempty JSON strings before they
     # are decoded: a missing field makes jq -r print the literal "null",
     # which is valid base64 and would otherwise decode to nonempty garbage
@@ -536,7 +560,7 @@ function RunTestCase2 () {
       if [[ -z "${passB64}" ]]; then
           exit 1
       fi
-      printf '%s' "${passB64}" | base64 -d >"${acsPassFile}"
+      printf '%s' "${passB64}" | base64 -d >"${acsPassFile}" || exit 1
     ) || true
     if [[ ! -s "${acsPassFile}" ]]; then
         echo "ERROR: Could not read the ACS admin password from secret stackrox/central-htpasswd" >&2
@@ -777,17 +801,30 @@ def lastn($d): split("/") | .[-$d:] | join("/");
 ################################################################################
 # Test Execution Setup
 ################################################################################
-# Load ExitTrap library for Component Readiness JUnit remapping
-# Per Best Practices: Use exact pattern from library documentation.
-# The URL is pinned to a commit, not a moving branch: this code runs in a
-# shell with cluster credentials, so an unreviewed push to the library's
-# main branch must not change this step's behavior.
-eval "$(
-    typeset -a _fURL=()
-    type -t wget 1>/dev/null && _fURL=(wget -nv -O-) || _fURL=(curl -fsSL)
-    "${_fURL[@]}" \
-        https://raw.githubusercontent.com/RedHatQE/OpenShift-LP-QE--Tools/2420b542141e9009f29ce02551244ebc43ed7060/libs/bash/ci-operator/interop/common/ExitTrap--PostProcessPrep.sh
-)"
+# Load the ExitTrap library for JUnit XML post-processing.  The vendored,
+# reviewed copy next to the test-suites root is preferred (see
+# test-suites/vendor/README.md); the pinned-commit download is only a fallback
+# for layouts without the vendor directory.  The pin exists because this code
+# runs in a shell with cluster credentials: an unreviewed push to the
+# library's main branch must not change this step's behavior.
+typeset _exitTrapVendorDir=''
+typeset _exitTrapScriptDir=''
+_exitTrapScriptDir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+_exitTrapVendorDir="${_exitTrapScriptDir}"
+while [[ -n "${_exitTrapVendorDir}" && ! -f "${_exitTrapVendorDir}/vendor/ExitTrap--PostProcessPrep.sh" ]]; do
+    [[ "${_exitTrapVendorDir}" == "/" ]] && { _exitTrapVendorDir=''; break; }
+    _exitTrapVendorDir="$(dirname "${_exitTrapVendorDir}")"
+done
+if [[ -n "${_exitTrapVendorDir}" ]]; then
+    source "${_exitTrapVendorDir}/vendor/ExitTrap--PostProcessPrep.sh"
+else
+    eval "$(
+        typeset -a _fURL=()
+        type -t wget 1>/dev/null && _fURL=(wget -nv -O-) || _fURL=(curl -fsSL)
+        "${_fURL[@]}" \
+            https://raw.githubusercontent.com/RedHatQE/OpenShift-LP-QE--Tools/2420b542141e9009f29ce02551244ebc43ed7060/libs/bash/ci-operator/interop/common/ExitTrap--PostProcessPrep.sh
+    )"
+fi
 
 # Post-process the JUnit XML for Component Readiness routing.  This runs from
 # the EXIT trap, which clears errexit first, so the helper is called unguarded:
@@ -820,9 +857,12 @@ PostProcessJunit () {
 trap '{(
     set +e
     GenerateJunitXml
+    # The credential file is removed before the post-processing helper runs:
+    # the helper is external code, and it must not execute while an admin
+    # credential sits on disk.
+    rm -f "/tmp/acs-admin-password.$$" /tmp/acs-admin-password
     PostProcessJunit
     _propagate_junit
-    rm -f /tmp/acs-admin-password
     rm -rf "${policyCollectionDir:-}"
     true
 )}' EXIT

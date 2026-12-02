@@ -33,23 +33,6 @@
     "environmentSelector": {}
   },
   {
-    "name": "[sig--acm--e2e] ACM+Virt harness is wired",
-    "labels": {
-      "ACM-VIRT": {},
-      "SMOKE": {}
-    },
-    "tags": {
-      "category": "acm--e2e",
-      "product": "acm"
-    },
-    "resources": {
-      "isolation": {}
-    },
-    "source": "acm:layered-product:interop-test",
-    "lifecycle": "informing",
-    "environmentSelector": {}
-  },
-  {
     "name": "[sig--acm--e2e] ACM imports a cluster running OpenShift Virtualization",
     "labels": {
       "ACM-VIRT": {}

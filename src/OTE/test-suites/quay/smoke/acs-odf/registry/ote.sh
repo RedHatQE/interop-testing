@@ -19,18 +19,24 @@ _opp_cleanup() {
   rm -f /tmp/quay-auth.json /tmp/quay-cookies.txt "${acsPassFile:-/tmp/acs-admin-password}" /tmp/acs-ingress-ca.crt /tmp/acs-central-ca.crt
   rm -rf /tmp/quay-ca-candidates
   rm -rf /tmp/quay-skopeo-cert-dir /tmp/quay-pull-verify
-  # Scrub credentials before copying
-  sed -i -E \
+  # Scrub credentials into a separate file and publish only that copy: if
+  # the rewrite fails, the unredacted trace is never uploaded.
+  typeset _xtrace_redacted="${_xtrace_log}.redacted"
+  if sed -E \
     -e 's/(password|token|secret|key|credential)=[^ ]*/\1=REDACTED/gi' \
     -e 's/Bearer [A-Za-z0-9._~+\/=-]+/Bearer [REDACTED]/g' \
     -e 's/password=[^ &]+/password=[REDACTED]/g' \
     -e 's/token=[^ &]+/token=[REDACTED]/g' \
     -e 's|://[^:@/]*:[^:@/]*@|://[REDACTED]:[REDACTED]@|g' \
-    "${_xtrace_log}" || true
-  if [[ ${_exit_code} -ne 0 && -n "${ARTIFACT_DIR:-}" ]]; then
-    cp "${_xtrace_log}" "${ARTIFACT_DIR}/" || true
-    echo ">>> TRACE: xtrace log saved to artifacts (exit code ${_exit_code})" >&2
+    "${_xtrace_log}" >"${_xtrace_redacted}"; then
+    if [[ ${_exit_code} -ne 0 && -n "${ARTIFACT_DIR:-}" ]]; then
+      cp "${_xtrace_redacted}" "${ARTIFACT_DIR}/" || true
+      echo ">>> TRACE: xtrace log saved to artifacts (exit code ${_exit_code})" >&2
+    fi
+  else
+    echo ">>> TRACE: redaction failed; the trace is NOT published" >&2
   fi
+  rm -f "${_xtrace_redacted}"
 }
 
 # One EXIT trap for the whole run.  The reporting functions are defined
@@ -137,7 +143,7 @@ EOF
         escapedMsg="$(printf '%s' "${testFailureMsg[${t}]}" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g; s/"/\&quot;/g')"
 
         if [[ "${testStatus[${t}]}" == "failed" ]]; then
-            echo "    <testcase name=\"${escapedName}\" classname=\"interop-quay-smoke-acs-odf-registry\" time=\"${testDuration[${t}]}\"><failure message=\"${escapedMsg}\"><![CDATA[${testFailureMsg[${t}]}]]></failure></testcase>" >> "${junitFile}"
+            echo "    <testcase name=\"${escapedName}\" classname=\"interop-quay-smoke-acs-odf-registry\" time=\"${testDuration[${t}]}\"><failure message=\"${escapedMsg}\">${escapedMsg}</failure></testcase>" >> "${junitFile}"
         elif [[ "${testStatus[${t}]}" == "skipped" ]]; then
             echo "    <testcase name=\"${escapedName}\" classname=\"interop-quay-smoke-acs-odf-registry\" time=\"${testDuration[${t}]}\"><skipped message=\"${escapedMsg}\"/></testcase>" >> "${junitFile}"
         else
@@ -163,10 +169,12 @@ _propagate_junit () {
     # the step still reports.
     [[ -n "${SHARED_DIR:-}" ]] || return 0
     typeset mergedReport='junit--interop-quay-smoke-acs-odf-registry.xml'
-    if [[ -f "${SHARED_DIR}/${mergedReport}" ]]; then
+    # A usable merged report is nonempty: a yq failure after opening its
+    # output can leave an empty file beside a valid raw one.
+    if [[ -s "${SHARED_DIR}/${mergedReport}" ]]; then
         return 0
     fi
-    if [[ -f "${ARTIFACT_DIR:-}/${mergedReport}" ]]; then
+    if [[ -s "${ARTIFACT_DIR:-}/${mergedReport}" ]]; then
         cp "${ARTIFACT_DIR}/${mergedReport}" "${SHARED_DIR}/" || true
         return 0
     fi
@@ -176,17 +184,30 @@ _propagate_junit () {
     true
 }
 
-# Load ExitTrap library for JUnit XML post-processing at script level.
-# The URL is pinned to a commit, not a moving branch: this code runs in a
-# shell with cluster credentials, so an unreviewed push to the library's
-# main branch must not change this step's behavior.
-# (must be loaded before trap can fire to avoid secondary errors).
-eval "$(
-    typeset -a _fURL=()
-    type -t wget 1>/dev/null && _fURL=(wget -nv -O-) || _fURL=(curl -fsSL)
-    "${_fURL[@]}" \
-        https://raw.githubusercontent.com/RedHatQE/OpenShift-LP-QE--Tools/2420b542141e9009f29ce02551244ebc43ed7060/libs/bash/ci-operator/interop/common/ExitTrap--PostProcessPrep.sh
-)"
+# Load the ExitTrap library for JUnit XML post-processing.  The vendored,
+# reviewed copy next to the test-suites root is preferred (see
+# test-suites/vendor/README.md); the pinned-commit download is only a fallback
+# for layouts without the vendor directory.  The pin exists because this code
+# runs in a shell with cluster credentials: an unreviewed push to the
+# library's main branch must not change this step's behavior.
+typeset _exitTrapVendorDir=''
+typeset _exitTrapScriptDir=''
+_exitTrapScriptDir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+_exitTrapVendorDir="${_exitTrapScriptDir}"
+while [[ -n "${_exitTrapVendorDir}" && ! -f "${_exitTrapVendorDir}/vendor/ExitTrap--PostProcessPrep.sh" ]]; do
+    [[ "${_exitTrapVendorDir}" == "/" ]] && { _exitTrapVendorDir=''; break; }
+    _exitTrapVendorDir="$(dirname "${_exitTrapVendorDir}")"
+done
+if [[ -n "${_exitTrapVendorDir}" ]]; then
+    source "${_exitTrapVendorDir}/vendor/ExitTrap--PostProcessPrep.sh"
+else
+    eval "$(
+        typeset -a _fURL=()
+        type -t wget 1>/dev/null && _fURL=(wget -nv -O-) || _fURL=(curl -fsSL)
+        "${_fURL[@]}" \
+            https://raw.githubusercontent.com/RedHatQE/OpenShift-LP-QE--Tools/2420b542141e9009f29ce02551244ebc43ed7060/libs/bash/ci-operator/interop/common/ExitTrap--PostProcessPrep.sh
+    )"
+fi
 
 # Post-process the JUnit XML for Component Readiness routing.  Guarded on
 # purpose: this runs from the EXIT trap, and an unloaded helper (download
@@ -197,9 +218,17 @@ eval "$(
 # (lowercase junit prefix required) and collides with other steps in
 # shared storage.
 PostProcessJunit () {
+    # The helper is called outside a conditional list: `helper ... || warn`
+    # would disable errexit inside the helper and let a failed merge continue
+    # into its archive and shared-copy steps (removing the raw report).  The
+    # status is inspected instead.
+    typeset -i postProcessRc=0
     if type -t ExitTrap--PostProcessPrep 1>/dev/null; then
-        ExitTrap--PostProcessPrep junit--interop-quay-smoke-acs-odf-registry.xml ||
-            echo "WARNING: junit post-processing failed" >&2
+        ExitTrap--PostProcessPrep junit--interop-quay-smoke-acs-odf-registry.xml
+        postProcessRc=$?
+        if (( postProcessRc != 0 )); then
+            echo "WARNING: junit post-processing failed (rc=${postProcessRc}); the raw report is kept" >&2
+        fi
     else
         echo "WARNING: ExitTrap--PostProcessPrep not available, skipping junit remapping" >&2
     fi
@@ -338,7 +367,7 @@ print(json.dumps({
         'token': base64.b64encode(os.environ['QUAY_TOKEN'].encode()).decode(),
         'password': base64.b64encode(os.environ['QUAY_PASSWORD'].encode()).decode(),
     }}))
-" | oc create -f - ) >/dev/null 2>&1 || \
+" | oc apply -f - ) >/dev/null 2>&1 || \
                 echo "WARNING: could not persist the quayadmin credential as a secret; a re-run against this cluster may fail credential retrieval" >&2
         fi
     fi
@@ -399,12 +428,20 @@ for r in items:
     # Certificates the Quay operator publishes for this QuayRegistry: any
     # secret it owns that carries a ca.crt, tls.crt or ssl.cert payload, plus
     # the ssl.cert a Quay configured to serve its own TLS keeps in its config
-    # secret.  A Quay that serves its own certificate sits behind a passthrough
-    # route, so the route carries no certificate and only these payloads can
-    # verify it; each candidate is proved against the endpoint below, so
-    # widening the sources cannot admit an anchor that does not fit.
+    # secret (spec.configSecret).  A Quay that serves its own certificate sits
+    # behind a passthrough route, so the route carries no certificate and only
+    # these payloads can verify it.  A non-owner secret's ssl.cert is accepted
+    # only when the registry's own configuration references that secret: a
+    # successful TLS probe proves a candidate verifies the endpoint, not that
+    # it is authorized for this registry.  Each candidate is proved against
+    # the endpoint below, so widening the sources cannot admit an anchor that
+    # does not fit.
+    typeset quayConfigSecret=''
+    quayConfigSecret="$(oc get quayregistry "${QUAY_REGISTRY}" -n "${QUAY_NS}" \
+        -o jsonpath='{.spec.configSecret}')" || quayConfigSecret=''
     oc get secrets -n "${QUAY_NS}" -o json | \
-        QUAY_OWNER="${QUAY_REGISTRY}" CA_DIR="${quayCaDir}" python3 -c "
+        QUAY_OWNER="${QUAY_REGISTRY}" CA_DIR="${quayCaDir}" \
+        QUAY_CONFIG_SECRET="${quayConfigSecret}" python3 -c "
 import base64, json, os, sys
 
 try:
@@ -414,6 +451,7 @@ except Exception:
 
 owner = os.environ['QUAY_OWNER']
 ca_dir = os.environ['CA_DIR']
+config_secret = os.environ.get('QUAY_CONFIG_SECRET', '')
 counts = {'20-owned': 0, '25-ssl': 0}
 
 
@@ -429,7 +467,10 @@ for s in items:
     owned = any((r.get('name') or '') == owner for r in refs)
     data = s.get('data') or {}
     if not owned:
-        if data.get('ssl.cert'):
+        # A non-owner secret is only consulted when the registry's own
+        # configuration names it as its config secret.
+        if config_secret and (s.get('metadata') or {}).get('name') == config_secret \
+                and data.get('ssl.cert'):
             write('25-ssl', base64.b64decode(data['ssl.cert']))
         continue
     for key in ('ca.crt', 'tls.crt'):
@@ -471,12 +512,15 @@ for s in items:
         return 1
     fi
     quayTlsOpts=( --cacert "${quayCaFile}" )
-    rm -rf "${quaySkopeoCertDir}"
-    mkdir -p "${quaySkopeoCertDir}"
+    # The skopeo trust install is checked explicitly: this function runs
+    # inside an `if` condition (errexit suspended), so a failed directory
+    # creation or copy must not read as success and break the push later.
     # The file name must carry a .crt suffix: containers/image loads a
     # --dest-cert-dir/--src-cert-dir directory by suffix (*.crt = root CA,
     # *.cert/*.key = client credentials) and ignores anything else.
-    cp "${quayCaFile}" "${quaySkopeoCertDir}/quay-ca.crt"
+    rm -rf "${quaySkopeoCertDir}"
+    mkdir -p "${quaySkopeoCertDir}" || return 1
+    cp "${quayCaFile}" "${quaySkopeoCertDir}/quay-ca.crt" || return 1
     : "INFO: Quay route TLS verified against ${quayCaFile}"
     return 0
 }
@@ -614,10 +658,10 @@ print(json.dumps({'username': os.environ['QUAY_USER'], 'password': os.environ['Q
         orgResponse="${orgRaw}"
     fi
 
-    typeset orgSuccess=''
-    orgSuccess="$(printf '%s' "${orgResponse}" | \
-        python3 -c "import sys,json; print(json.load(sys.stdin).get('success',''))")" || orgSuccess=''
-    if (( orgRc != 0 )) || [[ ! "${orgHttp}" =~ ^2[0-9]{2}$ ]] || [[ "${orgSuccess}" != "True" ]]; then
+    # Quay's organization-creation endpoint answers 201 with the bare body
+    # "Created"; a 2xx status is the success signal, and anything else falls
+    # into the readback below.
+    if (( orgRc != 0 )) || [[ ! "${orgHttp}" =~ ^2[0-9]{2}$ ]]; then
         # A re-run against an existing organization answers with an HTTP
         # error, and that must not fail the step: the organization the push
         # needs is already there.  Read it back instead of matching error
@@ -710,6 +754,15 @@ function RunPushPull () {
         RecordResult "${testName}" "failed" "Image layers not pullable from Quay after push" "${elapsed}"
         return 1
     fi
+
+    # The manifest digest of the image this run pushed: the ACS scan check
+    # anchors on it, so a rerun that overwrites the same tag cannot reuse the
+    # previous run's scan evidence.
+    typeset -g pushedImageDigest=''
+    pushedImageDigest="$(skopeo inspect --tls-verify=true \
+        --cert-dir="${quaySkopeoCertDir}" \
+        --authfile="${authFile}" \
+        --format '{{.Digest}}' "docker://${pushTarget}")" || pushedImageDigest=''
 
     elapsed=$(( $(date +%s) - start ))
     RecordResult "${testName}" "passed" "" "${elapsed}"
@@ -881,12 +934,31 @@ sys.exit(1)
         return 1
     fi
 
+    # Only PVCs that belong to the selected QuayRegistry: an unbound PVC of
+    # another registry in the same namespace must not fail this row.  A PVC
+    # with a QuayRegistry owner reference belongs to the registry it names;
+    # the name prefix is a fallback only for PVCs without one.
     typeset unboundPvcs=''
-    unboundPvcs=$(printf '%s' "${pvcJson}" | python3 -c "
-import sys, json
-data = json.load(sys.stdin)
-items = [i for i in data.get('items', []) if 'quay' in i['metadata'].get('name','').lower()]
-unbound = [i['metadata']['name'] for i in items if i.get('status', {}).get('phase') != 'Bound']
+    unboundPvcs=$(printf '%s' "${pvcJson}" | QUAY_REGISTRY="${QUAY_REGISTRY}" python3 -c "
+import sys, json, os
+try:
+    data = json.load(sys.stdin)
+except Exception:
+    sys.exit(1)
+registry = os.environ.get('QUAY_REGISTRY', '')
+unbound = []
+for i in data.get('items', []):
+    meta = i.get('metadata') or {}
+    name = meta.get('name') or ''
+    refs = [r for r in (meta.get('ownerReferences') or [])
+            if r.get('kind') == 'QuayRegistry']
+    if refs:
+        if not (registry and any(r.get('name') == registry for r in refs)):
+            continue
+    elif not (registry and name.startswith(registry + '-')):
+        continue
+    if (i.get('status') or {}).get('phase') != 'Bound':
+        unbound.append(name)
 print(' '.join(unbound))
 ") || { elapsed=$(( $(date +%s) - start )); RecordResult "${testName}" "failed" "PVC filter script error" "${elapsed}"; return 1; }
 
@@ -927,12 +999,26 @@ function ConfigureAcsQuayTrust () {
         return 1
     }
 
-    # Build the merge patch: keep every additional CA already configured, add
-    # or refresh the quay-interop-ca entry.  Exit 3 means the entry is already
-    # present verbatim, so no patch and no rollout is needed.
+    # Build the patch from a fresh read: keep every additional CA already
+    # configured, add or refresh the quay-interop-ca entry.  Exit 3 means the
+    # entry is already present verbatim, so no patch and no rollout is needed.
+    # The patch carries the resourceVersion it was built from as a JSON-patch
+    # test operation: if a concurrent reconciliation changed the Central CR
+    # between the read and the patch, the test fails and the read is retried
+    # instead of silently overwriting the concurrent change.
+    # Generation baseline of the Central Deployment, read before the patch
+    # below changes the Central CR: reading it after the patch could already
+    # hold the new generation, and the wait would never observe a move.
+    typeset -i centralGenBefore=0
+    centralGenBefore="$(oc get deployment central -n stackrox -o jsonpath='{.metadata.generation}')" || centralGenBefore=0
+
     typeset patchJson=''
     typeset -i buildRc=0
-    patchJson="$(oc get central "${centralName}" -n stackrox -o json | CA_PEM="${caPem}" python3 -c "
+    typeset -i buildAttempt=0
+    for (( buildAttempt = 1; buildAttempt <= 3; ++buildAttempt )); do
+        patchJson=''
+        buildRc=0
+        patchJson="$(oc get central "${centralName}" -n stackrox -o json | CA_PEM="${caPem}" python3 -c "
 import json, os, sys, traceback
 try:
     cr = json.load(sys.stdin)
@@ -945,26 +1031,44 @@ if any(c.get('name') == entry['name'] and c.get('content') == entry['content'] f
     sys.exit(3)
 kept = [c for c in cas if c.get('name') != entry['name']]
 kept.append(entry)
-print(json.dumps({'spec': {'tls': {'additionalCAs': kept}}}))
+ops = [{'op': 'test', 'path': '/metadata/resourceVersion',
+        'value': (cr.get('metadata') or {}).get('resourceVersion', '')}]
+# JSON-patch add needs the parent path to exist: create the missing
+# intermediate objects explicitly.
+if ((cr.get('spec') or {}).get('tls')) is None:
+    ops.append({'op': 'add', 'path': '/spec/tls', 'value': {'additionalCAs': kept}})
+elif 'additionalCAs' not in ((cr.get('spec') or {}).get('tls') or {}):
+    ops.append({'op': 'add', 'path': '/spec/tls/additionalCAs', 'value': kept})
+else:
+    ops.append({'op': 'replace', 'path': '/spec/tls/additionalCAs', 'value': kept})
+print(json.dumps(ops))
 ")" || buildRc=$?
-    if (( buildRc == 1 )); then
-        echo "ERROR: could not build the Central trust patch" >&2
-        return 1
-    fi
+        if (( buildRc == 1 )); then
+            echo "ERROR: could not build the Central trust patch" >&2
+            return 1
+        fi
+        if (( buildRc == 3 )); then
+            break
+        fi
+        if oc patch central "${centralName}" -n stackrox --type json -p "${patchJson}"; then
+            break
+        fi
+        if (( buildAttempt == 3 )); then
+            echo "ERROR: the Central trust patch kept conflicting with concurrent updates (3 attempts)" >&2
+            return 1
+        fi
+        echo "WARNING: the Central CR changed while the trust patch was built; retrying (attempt ${buildAttempt}/3)" >&2
+        sleep 5
+    done
 
-    if [[ -n "${patchJson}" ]]; then
+    if [[ -n "${patchJson}" ]] && (( buildRc != 3 )); then
         # The operator applies the CR change to the Central Deployment
         # asynchronously: until it does, the Deployment generation is
         # unchanged and `oc rollout status` would report the old ReplicaSet
-        # as complete.  Record the generation before the patch and wait for
-        # it to move (and for the observed generation to catch up) before
-        # checking the rollout.
-        typeset -i centralGenBefore=0
-        centralGenBefore="$(oc get deployment central -n stackrox -o jsonpath='{.metadata.generation}')" || centralGenBefore=0
-        if ! oc patch central "${centralName}" -n stackrox --type merge -p "${patchJson}"; then
-            echo "ERROR: failed to patch Central ${centralName} with the Quay CA" >&2
-            return 1
-        fi
+        # as complete.  The generation baseline was recorded above, before
+        # the JSON patch changed the CR; wait for the generation to move
+        # (and for the observed generation to catch up) before checking the
+        # rollout.
         typeset -i genWaits=0 maxGenWaits=30
         typeset -i centralGenNow=0 centralObservedGen=0
         while (( genWaits < maxGenWaits )); do
@@ -1027,7 +1131,7 @@ function RegisterQuayInAcs () {
       # scheme): a substring match would treat an integration for
       # mirror-quay.example.test as one for quay.example.test.  Exit 3 marks
       # an existing integration that disables certificate verification: it is
-      # deleted and re-registered securely.
+      # updated in place to a verified one.
       typeset existing=''
       typeset -i existingRc=0
       existing=$(printf '%s' "${response}" | QUAY_HOST="${QUAY_HOST}" python3 -c "
@@ -1057,25 +1161,18 @@ sys.exit(1)
           echo "ERROR: Could not parse the ACS image integrations response" >&2
           exit 1
       fi
-      if (( existingRc == 0 )); then
-          : "INFO: Quay integration already registered in ACS"
-          exit 0
-      fi
-
-      # Trust must be configured before a verified integration is stored.
+      # Trust is reconciled before an integration is stored or reused: if the
+      # Quay CA rotated, the already-registered secure integration would
+      # otherwise keep scanning against an old CA.  The reconciliation is a
+      # no-op (no patch, no rollout) when the CA entry already matches.
       if ! ConfigureAcsQuayTrust "${acsHost}"; then
           echo "ERROR: could not configure ACS to verify the Quay certificate" >&2
           exit 1
       fi
 
-      if (( existingRc == 3 )); then
-          if ! curl -fsSL "${acsTlsOpts[@]}" --connect-timeout 15 --max-time 60 \
-              --config <(printf 'user = "admin:%s"\n' "$(cat "${acsPassFile}")") \
-              -X DELETE "https://${acsHost}/v1/imageintegrations/${existing}"; then
-              echo "ERROR: Failed to delete the existing insecure Quay integration ${existing}" >&2
-              exit 1
-          fi
-          : "INFO: Deleted the existing insecure Quay integration, re-registering securely"
+      if (( existingRc == 0 )); then
+          : "INFO: Quay integration already registered in ACS"
+          exit 0
       fi
 
       typeset regUser='' regPass=''
@@ -1107,6 +1204,31 @@ payload = {
 }
 print(json.dumps(payload))
 ")
+
+      # An existing insecure integration is updated in place (PUT): deleting
+      # first would leave the cluster without an integration when Central
+      # refuses the replacement.
+      typeset -i regRc=0
+      if (( existingRc == 3 )); then
+          regPayload=$(printf '%s' "${regPayload}" | QUAY_INTEGRATION_ID="${existing}" python3 -c "
+import json, os, sys
+payload = json.load(sys.stdin)
+payload['id'] = os.environ['QUAY_INTEGRATION_ID']
+print(json.dumps(payload))
+") || exit 1
+          regRc=0
+          printf '%s' "${regPayload}" | curl -fsSL "${acsTlsOpts[@]}" --connect-timeout 15 --max-time 60 \
+              --config <(printf 'user = "admin:%s"\n' "$(cat "${acsPassFile}")") \
+              -X PUT "https://${acsHost}/v1/imageintegrations/${existing}" \
+              -H "Content-Type: application/json" \
+              -d @- >/dev/null || regRc=$?
+          if (( regRc != 0 )); then
+              echo "ERROR: Failed to update the existing Quay integration ${existing} to a verified one; the previous integration is left in place" >&2
+              exit 1
+          fi
+          : "INFO: Updated the existing Quay integration to a verified one"
+          exit 0
+      fi
 
       typeset regCode=""
       regCode=$(printf '%s' "${regPayload}" | curl -s "${acsTlsOpts[@]}" -o /dev/null -w '%{http_code}' \
@@ -1191,6 +1313,11 @@ function RunAcsScan () {
     fi
 
     typeset pushTarget="${QUAY_HOST}/interop-smoke-test/ubi-smoke:${imageTag}"
+    if [[ -z "${pushedImageDigest:-}" ]]; then
+        elapsed=$(( $(date +%s) - start ))
+        RecordResult "${testName}" "failed" "Could not read the digest of the pushed image ${pushTarget}; the ACS scan match cannot be anchored to this run's image" "${elapsed}"
+        return 1
+    fi
 
     # TLS verification for the ACS Central API.  The admin credential, and the
     # Quay credential carried in the registration body, are only ever sent
@@ -1254,15 +1381,27 @@ function RunAcsScan () {
 
     typeset -i attempts=0 maxAttempts=40 retryInterval=15
     typeset -i waitMinutes=$(( maxAttempts * retryInterval / 60 ))
+    # One wall-clock deadline for the whole polling phase: the attempts and
+    # sleeps alone are reported as ${waitMinutes} minutes, but the queries
+    # (30s each) and the rescan requests (60s each) can add far more, so the
+    # phase is stopped at the deadline and the elapsed time is recorded.
+    typeset -i acsPollDeadline=$(( $(date +%s) + maxAttempts * retryInterval ))
     typeset -i answeredAttempts=0
     typeset lastQueryError=''
 
     while (( attempts < maxAttempts )); do
         typeset scanResult='' scanErrFile='/tmp/acs-query.err'
         typeset -i scanRc=0
+        typeset -i pollRemaining=$(( acsPollDeadline - $(date +%s) ))
+        if (( pollRemaining <= 0 )); then
+            : "ACS polling phase deadline reached"
+            break
+        fi
+        typeset -i queryMaxTime=30
+        (( pollRemaining < queryMaxTime )) && queryMaxTime="${pollRemaining}"
         scanResult="$(
             set +x
-            curl -fsSL "${acsTlsOpts[@]}" --connect-timeout 15 --max-time 30 \
+            curl -fsSL "${acsTlsOpts[@]}" --connect-timeout 15 --max-time "${queryMaxTime}" \
                 --config <(printf 'user = "admin:%s"\n' "$(cat "${acsPassFile}")") \
                 "https://${acsHost}/v1/images?query=Image:${pushTarget}" 2>"${scanErrFile}"
         )" || scanRc=$?
@@ -1275,13 +1414,25 @@ function RunAcsScan () {
         typeset -i parseRc=2
         if (( scanRc == 0 )); then
             parseRc=0
-            printf '%s' "${scanResult}" | python3 -c "
+            printf '%s' "${scanResult}" | PUSHED_IMAGE_DIGEST="${pushedImageDigest}" python3 -c "
 import sys, json
 try:
     data = json.load(sys.stdin)
 except Exception:
     sys.exit(2)
-sys.exit(0 if data.get('images') else 1)
+import os
+digest = os.environ.get('PUSHED_IMAGE_DIGEST', '')
+images = data.get('images') or []
+matched = False
+for img in images:
+    if digest and not (img.get('id') == digest or digest in (img.get('name') or '')):
+        continue
+    # A completed scan reports the CVE count as a number; a record without
+    # one is a scan that has not finished.
+    if isinstance(img.get('cves'), int):
+        matched = True
+        break
+sys.exit(0 if matched else 1)
 " || parseRc=$?
         fi
 
@@ -1307,12 +1458,18 @@ sys.exit(0 if data.get('images') else 1)
             fi
         fi
 
-        if (( attempts % 4 == 3 )); then
+        if (( attempts % 4 == 3 )) && (( $(date +%s) < acsPollDeadline )); then
             RequestAcsScan "${acsHost}" "${pushTarget}" || true
         fi
 
         attempts=$((attempts + 1))
-        sleep "${retryInterval}"
+        typeset -i sleepRemaining=$(( acsPollDeadline - $(date +%s) ))
+        if (( sleepRemaining <= 0 )); then
+            : "ACS polling phase deadline reached"
+            break
+        fi
+        (( sleepRemaining > retryInterval )) && sleepRemaining="${retryInterval}"
+        sleep "${sleepRemaining}"
     done
 
     elapsed=$(( $(date +%s) - start ))

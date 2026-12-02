@@ -19,6 +19,14 @@ typeset tsDir="${OTE__TS__DIR:-}"
 [[ -n "${tsDir}" ]] || fail "OTE__TS__DIR is not set"
 [[ -d "${tsDir}" ]] || fail "test-suite directory not found: ${tsDir}"
 [[ -d "${tsDir}/utils" ]] || fail "utils directory not found: ${tsDir}/utils"
+# A runnable suite asset, not just the directory: the scenarios exec these
+# scripts, so an empty utils tree is not a wired harness.
+typeset checkScript=''
+for checkScript in "${tsDir}"/utils/check-*.sh; do
+    [[ -r "${checkScript}" ]] || continue
+    break
+done
+[[ -r "${checkScript:-}" ]] || fail "no readable check script under ${tsDir}/utils"
 
 oc whoami >/dev/null 2>&1 || fail "cluster not reachable (oc whoami failed)"
 

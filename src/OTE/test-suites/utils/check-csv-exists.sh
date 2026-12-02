@@ -17,7 +17,7 @@ if (( csvRc != 0 )); then
     exit 1
 fi
 
-if grep -qiF "${pattern}" <<<"${csvNames}"; then
+if grep -qiF -e "${pattern}" <<<"${csvNames}"; then
     : "PASS: CSV found matching pattern: ${pattern}"
     exit 0
 fi

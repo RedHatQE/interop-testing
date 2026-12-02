@@ -16,7 +16,7 @@
       ]
     },
     {
-      "name": "[sig--cnv--network] a VM attaches to a secondary network",
+      "name": "[sig--cnv--network] secondary network attachment API is installed",
       "product": "cnv",
       "category": "cnv--network",
       "labels": [
@@ -30,7 +30,8 @@
         "bash",
         "${OTE__TS__DIR}/utils/check-crd-exists.sh",
         "network-attachment-definitions.k8s.cni.cncf.io"
-      ]
+      ],
+      "originalName": "[sig--cnv--network] a VM attaches to a secondary network"
     }
   ]
 }

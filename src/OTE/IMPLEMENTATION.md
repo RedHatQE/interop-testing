@@ -64,7 +64,7 @@ src/OTE/                                   # PROJECT ROOT (go.mod)
 │   ├── acs/    # 8  (admission, compliance, network, vulnerability)
 │   ├── odf/    # 9  (block, cephhealth, file, object)
 │   └── cnv/    # 7  (migration, network, storage, vm)
-└── test-suites/                      # per-product runner assets (scaffold; NOT yet wired)
+└── test-suites/                      # per-product runner assets, exec'd by scenarios via ${OTE__TS__DIR}
     ├── acm/policy-set/opp-bundle/deployment/
     ├── acm/policy-set/security-scan/ctr-img/acs/app-deployment/
     ├── acs/   cnv/   odf/
@@ -103,6 +103,7 @@ File shape: `{ "scenarios": [ ScenarioSpec, ... ] }`.
 | Field | Type | Req | Meaning / effect |
 |-------|------|-----|------------------|
 | `name` | string | ✅ | OTE test name; convention `[sig--<product>--<testArea>] description`. Must be unique across the whole binary. |
+| `originalName` | string | | Previous name when a test is renamed; `./ote--interop update` refuses silent removals, so a rename records its old name here. |
 | `product` | string | ✅ | Routes to a component. → tag `product`. |
 | `category` | string | | Functional area. → tag `category`. |
 | `labels` | []string | | Membership flags (scenario/depth/product): `OPP`, `ACM-VIRT`, `SMOKE`, `QUAY-E2E`, … |
@@ -119,8 +120,8 @@ Example:
 
 ```json
 {
-  "name": "[sig-acm-upgrade] ACM subscription targets an upgrade channel",
-  "product": "acm", "category": "acm-upgrade",
+  "name": "[sig--acm--upgrade] ACM subscription targets an upgrade channel",
+  "product": "acm", "category": "acm--upgrade",
   "labels": ["OPP"], "lifecycle": "informing", "timeout": "30m",
   "include": "platform==\"aws\"", "skipIfEnvUnset": ["KUBECONFIG"],
   "command": ["bash","-c","oc get subscription -n ${ACM_SUBSCRIPTION_NAMESPACE:-open-cluster-management} advanced-cluster-management -o jsonpath='{.spec.channel}'"]
@@ -360,7 +361,8 @@ GO_COMPLIANCE_POLICY="exempt_all" go build -ldflags "$(LDFLAGS)" -o ote--interop
 - `GO_COMPLIANCE_POLICY="exempt_all"` disables FIPS policies for this **test**
   binary; never set it globally.
 - `LDFLAGS` stamp version metadata into the OTE framework's `pkg/version`.
-- Other targets: `make clean`, `make test`, `make list`, `make validate`.
+- Other targets: `make clean`, `make test` (Go unit tests), `make test-suite`
+  (cluster-facing smoke run), `make list`, `make validate`.
 
 **Runtime assets (`OTE__TS__DIR`):** the Makefile exports
 `OTE__TS__DIR ?= $(CURDIR)/test-suites` (override with `make OTE__TS__DIR=/path …`).
