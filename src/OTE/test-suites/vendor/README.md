@@ -20,7 +20,8 @@ The vendored files carry these local modifications, and no others:
 - `ExitTrap--PostProcessPrep.sh` sources the sibling vendored `EnsureReqs.sh`
   instead of downloading it from the upstream `main` branch.
 - `EnsureReqs.sh` downloads the pinned `yq` release (`v4.44.3`) instead of
-  whatever `latest` points at.
+  whatever `latest` points at, and validates the flavor and major version of
+  an existing `yq` (mikefarah v4 syntax is required by the JUnit merge).
 - `ExitTrap--PostProcessPrep.sh` carries a sourcing note in its header, and
   its original-XML archive step is best effort so a tar failure cannot block
   the merged report's copy into `SHARED_DIR`.

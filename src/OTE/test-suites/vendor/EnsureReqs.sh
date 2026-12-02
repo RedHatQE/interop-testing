@@ -48,8 +48,12 @@ function EnsureReqs () {
               (yq)
                 # LOCAL MODIFICATION (pinned, see vendor/README.md in this
                 # repository): downloads the pinned v4.44.3 release instead
-                # of whatever "latest" points at.
-                ${toolName} --version || {
+                # of whatever "latest" points at, and the presence check
+                # validates the flavor and major version: the JUnit merge
+                # needs mikefarah-yq v4 syntax (eval-all -px -ox, strenv),
+                # and a python-yq or a v3 binary on PATH would otherwise
+                # pass the check and fail the merge later.
+                ${toolName} --version 2>/dev/null | grep -Eq 'mikefarah/yq.*version v[4-9]' || {
                     "${_fURL[@]}" "${binDir}/${toolName}" \
                         "https://github.com/mikefarah/${toolName}/releases/download/v4.44.3/${toolName}_$(
                             uname -s | tr '[:upper:]' '[:lower:]'
