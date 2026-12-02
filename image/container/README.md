@@ -56,5 +56,11 @@ The binary is extracted and used in test steps:
 ```bash
 oc image extract "${OTE_INTEROP_IMAGE}" \
   --path /home/ote/bin/ote--interop:/usr/local/bin/ \
+  --path /home/ote/test-suites:/usr/local/share/ote/test-suites \
   --confirm
+export OTE__TS__DIR=/usr/local/share/ote/test-suites
 ```
+
+The test-suite assets must be extracted alongside the binary: without
+`OTE__TS__DIR` the adapter falls back to `test-suites` beside the executable,
+and the scenario commands reference `${OTE__TS__DIR}/utils/...` scripts.

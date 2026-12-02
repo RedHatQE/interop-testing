@@ -16,7 +16,8 @@
       ]
     },
     {
-      "name": "[sig--cnv--vm] a VirtualMachine starts and reaches Running",
+      "name": "[sig--cnv--vm] a VirtualMachine reports phase Running",
+      "originalName": "[sig--cnv--vm] a VirtualMachine starts and reaches Running",
       "product": "cnv",
       "category": "cnv--vm",
       "labels": [
@@ -29,8 +30,8 @@
       "command": [
         "bash",
         "${OTE__TS__DIR}/utils/check-resource-status.sh",
-        "kubevirt",
-        "kubevirt-hyperconverged",
+        "virtualmachines",
+        "Running",
         "openshift-cnv"
       ]
     }

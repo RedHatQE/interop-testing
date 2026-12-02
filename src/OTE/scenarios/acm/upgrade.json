@@ -20,7 +20,8 @@
       }
     },
     {
-      "name": "[sig--acm--upgrade] ACM subscription targets an upgrade channel",
+      "name": "[sig--acm--upgrade] ACM subscription has a channel set",
+      "originalName": "[sig--acm--upgrade] ACM subscription targets an upgrade channel",
       "product": "acm",
       "category": "acm--upgrade",
       "labels": [
@@ -34,8 +35,8 @@
       ],
       "command": [
         "bash",
-        "${OTE__TS__DIR}/utils/check-resource-exists.sh",
-        "subscription -n ${ACM_SUBSCRIPTION_NAMESPACE:-open-cluster-management} advanced-cluster-management -o jsonpath='{.spec.channel}'"
+        "-c",
+        "oc get subscription advanced-cluster-management -n \"${ACM_SUBSCRIPTION_NAMESPACE:-open-cluster-management}\" -o jsonpath='{.spec.channel}' | grep -q ."
       ]
     },
     {
@@ -55,7 +56,8 @@
         "bash",
         "${OTE__TS__DIR}/utils/check-resource-status.sh",
         "multiclusterhub",
-        "Running"
+        "Running",
+        "open-cluster-management"
       ]
     }
   ]

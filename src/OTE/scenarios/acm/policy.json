@@ -33,7 +33,8 @@
       ]
     },
     {
-      "name": "[sig--acm--policy] ACM policy governs VirtualMachine resources",
+      "name": "[sig--acm--policy] VirtualMachine governance harness is wired",
+      "originalName": "[sig--acm--policy] ACM policy governs VirtualMachine resources",
       "product": "acm",
       "category": "acm--policy",
       "labels": [

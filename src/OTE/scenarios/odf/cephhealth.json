@@ -28,9 +28,10 @@
       ],
       "command": [
         "bash",
-        "${OTE__TS__DIR}/utils/check-resource-status.sh",
+        "${OTE__TS__DIR}/utils/check-resource-field.sh",
         "cephcluster",
-        "ocs-storagecluster-cephcluster",
+        "{.status.ceph.health}",
+        "HEALTH_OK",
         "openshift-storage"
       ]
     }

@@ -42,7 +42,7 @@ scenarios/<product>/<area>.json   (data: the test catalogs, embedded)
             │  //go:embed  (scenarios/embed.go  ->  ScenarioFS)
             ▼
 pkg/adapter.BuildSpecsByProductFS(ScenarioFS)
-            │  merges every scenarios.json, groups by "product"
+            │  walks and merges every *.json catalog, groups by "product"
             ▼
 map[product] -> []*ExtensionTestSpec     (each spec's Run execs the scenario's command)
             │

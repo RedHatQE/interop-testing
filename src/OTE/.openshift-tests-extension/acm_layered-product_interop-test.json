@@ -17,7 +17,8 @@
     "environmentSelector": {}
   },
   {
-    "name": "[sig--acm--e2e] ACM managed cluster import workflow succeeds",
+    "name": "[sig--acm--e2e] a managed cluster exists",
+    "originalName": "[sig--acm--e2e] ACM managed cluster import workflow succeeds",
     "labels": {
       "OPP": {}
     },
@@ -33,7 +34,8 @@
     "environmentSelector": {}
   },
   {
-    "name": "[sig--acm--e2e] ACM imports a cluster running OpenShift Virtualization",
+    "name": "[sig--acm--e2e] the KubeVirt operator is installed",
+    "originalName": "[sig--acm--e2e] ACM imports a cluster running OpenShift Virtualization",
     "labels": {
       "ACM-VIRT": {}
     },
@@ -66,7 +68,8 @@
     "environmentSelector": {}
   },
   {
-    "name": "[sig--acm--gre] ACM GRE reporting is enabled",
+    "name": "[sig--acm--gre] GRE reporting harness is wired",
+    "originalName": "[sig--acm--gre] ACM GRE reporting is enabled",
     "labels": {
       "OPP": {}
     },
@@ -99,7 +102,8 @@
     "environmentSelector": {}
   },
   {
-    "name": "[sig--acm--lifecycle] managed cluster create and destroy",
+    "name": "[sig--acm--lifecycle] a managed cluster exists",
+    "originalName": "[sig--acm--lifecycle] managed cluster create and destroy",
     "labels": {
       "OPP": {}
     },
@@ -200,7 +204,8 @@
     "environmentSelector": {}
   },
   {
-    "name": "[sig--acm--policy] ACM policy governs VirtualMachine resources",
+    "name": "[sig--acm--policy] VirtualMachine governance harness is wired",
+    "originalName": "[sig--acm--policy] ACM policy governs VirtualMachine resources",
     "labels": {
       "ACM-VIRT": {}
     },
@@ -235,7 +240,8 @@
     "environmentSelector": {}
   },
   {
-    "name": "[sig--acm--upgrade] ACM subscription targets an upgrade channel",
+    "name": "[sig--acm--upgrade] ACM subscription has a channel set",
+    "originalName": "[sig--acm--upgrade] ACM subscription targets an upgrade channel",
     "labels": {
       "OPP": {}
     },

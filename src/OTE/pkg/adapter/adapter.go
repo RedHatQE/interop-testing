@@ -34,6 +34,11 @@ const (
 	// escalating to SIGKILL. This gives scripts a chance to clean up cluster state.
 	gracefulKillDelay = 10 * time.Second
 
+	// groupCleanupGrace is the window descendants get to finish their own
+	// TERM cleanup after the group leader has exited, before the adapter
+	// reaps the remaining group members.
+	groupCleanupGrace = 5 * time.Second
+
 	// skipExitCode is the exit code a scenario script uses to report "skip".
 	// It must stay clear of the codes shells and CLI tools already use for
 	// their own failures: bash exits 1 and 2 for errors (including syntax
@@ -380,11 +385,10 @@ func runScenario(ctx context.Context, sc ScenarioSpec) *et.ExtensionTestResult {
 	case err := <-done:
 		if runCtx.Err() != nil {
 			// The context expired and cmd.Cancel delivered SIGTERM to the
-			// process group; the group leader has exited. Kill any stragglers
-			// it left behind (oc/curl/skopeo children).
-			if cmd.Process != nil {
-				_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-			}
+			// process group; the group leader has exited. A descendant can
+			// still be running its TERM cleanup, so the remaining members
+			// get a short grace window before they are reaped.
+			reapGroupAfterGrace(cmd)
 			return result(sc, start, time.Now(), et.ResultFailed,
 				buf.String(), "timeout or context cancelled")
 		}
@@ -420,11 +424,12 @@ func runScenario(ctx context.Context, sc ScenarioSpec) *et.ExtensionTestResult {
 			select {
 			case <-done:
 				// Process exited gracefully. Completion of the group leader
-				// does not establish completion of its process group: a child
-				// that ignores SIGTERM can still be running, so reap any
-				// remaining group members.
+				// does not establish completion of its process group: a
+				// descendant can still be running its TERM cleanup, so the
+				// remaining members get a short grace window before they are
+				// reaped.
 				timer.Stop()
-				_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+				reapGroupAfterGrace(cmd)
 			case <-timer.C:
 				// Graceful shutdown timed out; force kill the process group.
 				_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
@@ -454,6 +459,30 @@ func result(sc ScenarioSpec, start, end time.Time, res et.Result, output, errMsg
 		r.Error = errMsg
 	}
 	return r
+}
+
+// groupHasMembers reports whether any process remains in cmd's process
+// group (the group leader itself has already exited).
+func groupHasMembers(cmd *exec.Cmd) bool {
+	return cmd.Process != nil && syscall.Kill(-cmd.Process.Pid, 0) == nil
+}
+
+// reapGroupAfterGrace waits up to groupCleanupGrace for the remaining group
+// members to exit on their own (they received the group SIGTERM), then
+// SIGKILLs whatever is left so no orphaned oc/curl/skopeo child survives the
+// scenario.
+func reapGroupAfterGrace(cmd *exec.Cmd) {
+	if cmd.Process == nil {
+		return
+	}
+	deadline := time.Now().Add(groupCleanupGrace)
+	for groupHasMembers(cmd) {
+		if time.Now().After(deadline) {
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 }
 
 // expandTSDir substitutes the adapter-owned ${OTE__TS__DIR} placeholder with

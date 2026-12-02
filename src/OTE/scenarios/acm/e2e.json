@@ -16,7 +16,8 @@
       ]
     },
     {
-      "name": "[sig--acm--e2e] ACM managed cluster import workflow succeeds",
+      "name": "[sig--acm--e2e] a managed cluster exists",
+      "originalName": "[sig--acm--e2e] ACM managed cluster import workflow succeeds",
       "product": "acm",
       "category": "acm--e2e",
       "labels": [
@@ -33,7 +34,8 @@
       ]
     },
     {
-      "name": "[sig--acm--e2e] ACM imports a cluster running OpenShift Virtualization",
+      "name": "[sig--acm--e2e] the KubeVirt operator is installed",
+      "originalName": "[sig--acm--e2e] ACM imports a cluster running OpenShift Virtualization",
       "product": "acm",
       "category": "acm--e2e",
       "labels": [

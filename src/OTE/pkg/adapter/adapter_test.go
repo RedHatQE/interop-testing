@@ -368,9 +368,12 @@ func TestRunScenario_ScenarioEnvOverridesTSDir(t *testing.T) {
 	}
 }
 
-func TestRunScenario_OTETSDirValidation(t *testing.T) {
-	// This test verifies that when OTE__TS__DIR is not set, the fallback mechanism
-	// kicks in and allows scenarios with workDir to run successfully.
+func TestRunScenario_RunsWithTSDirUnset(t *testing.T) {
+	// This test verifies that a scenario still runs when OTE__TS__DIR is not
+	// set: the fallback resolution must not break execution.  The WorkDir is
+	// a literal path (the fallback directory itself does not exist in the
+	// test environment), so this covers command execution only, not a
+	// fallback-expanded WorkDir.
 
 	// Save and restore original env
 	orig := os.Getenv("OTE__TS__DIR")
@@ -386,7 +389,7 @@ func TestRunScenario_OTETSDirValidation(t *testing.T) {
 
 	// With the fallback mechanism, this scenario should work even without OTE__TS__DIR set
 	sc := ScenarioSpec{
-		Name:    "[sig-test] workdir with fallback",
+		Name:    "[sig-test] runs with OTE__TS__DIR unset",
 		Product: "prod",
 		Command: []string{"/usr/bin/true"}, // Use absolute path
 		WorkDir: "/tmp",                    // Use a path that exists

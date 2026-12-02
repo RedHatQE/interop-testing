@@ -16,7 +16,8 @@
       ]
     },
     {
-      "name": "[sig--acm--gre] ACM GRE reporting is enabled",
+      "name": "[sig--acm--gre] GRE reporting harness is wired",
+      "originalName": "[sig--acm--gre] ACM GRE reporting is enabled",
       "product": "acm",
       "category": "acm--gre",
       "labels": [

@@ -83,7 +83,14 @@ COPY test-suites /opt/ote/test-suites
 ENV OTE__TS__DIR=/opt/ote/test-suites
 ```
 
-Default: `$HOME/ote` (can be overridden via Makefile or environment)
+`OTE__TS__DIR` resolution, in order:
+
+1. A scenario-level `env` override (`OTE__TS__DIR` in the scenario JSON).
+2. The `OTE__TS__DIR` environment variable (the Makefile exports
+   `$(CURDIR)/test-suites` for `make`-driven runs).
+3. Fallback: `test-suites` beside the executable binary (the container image
+   sets `OTE__TS__DIR=/home/ote/test-suites`, so the fallback matters for
+   manually extracted binaries).
 
 ## Script Requirements
 
@@ -160,10 +167,10 @@ export OTE__TS__DIR="$(pwd)/test-suites"
 export KUBECONFIG=~/.kube/config
 
 # Run specific test
-./ote--interop run-test "[sig-acm-policy-set] PolicySet applies grouped policies"
+./ote--interop run-test "[sig--acm--policy-set] PolicySet applies grouped policies"
 
-# Run suite
-./ote--interop run-suite acm/policy-set/opp-bundle/deployment
+# Run suite (suite names come from `list suites`)
+./ote--interop run-suite tag//acm//TestGroup//policy-set/opp-bundle/deployment
 ```
 
 ## See Also

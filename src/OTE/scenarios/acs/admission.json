@@ -16,7 +16,8 @@
       ]
     },
     {
-      "name": "[sig--acs--admission] admission controller blocks a violating deployment",
+      "name": "[sig--acs--admission] admission enforcement harness is wired",
+      "originalName": "[sig--acs--admission] admission controller blocks a violating deployment",
       "product": "acs",
       "category": "acs--admission",
       "labels": [
