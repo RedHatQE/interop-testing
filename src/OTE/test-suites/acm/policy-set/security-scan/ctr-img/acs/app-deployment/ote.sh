@@ -18,7 +18,7 @@ _propagate_junit () {
     if [[ -s "${SHARED_DIR}/${mergedJunitFile}" ]]; then
         return 0
     fi
-    if [[ -s "${ARTIFACT_DIR}/${mergedJunitFile}" ]]; then
+    if (( postProcessRc == 0 )) && [[ -s "${ARTIFACT_DIR}/${mergedJunitFile}" ]]; then
         cp "${ARTIFACT_DIR}/${mergedJunitFile}" "${SHARED_DIR}/" || echo "WARNING: Failed to copy merged JUnit report to SHARED_DIR" >&2
         return 0
     fi
@@ -83,6 +83,9 @@ typeset junitFile="${ARTIFACT_DIR}/junit_interop-acm-security-scan-ctr-img-acs-a
 # Report name the post-processing helper merges into and writes to the
 # SHARED_DIR root; the EXIT-trap fallback copy looks for it there.
 typeset mergedJunitFile='junit--interop-acm-security-scan-ctr-img-acs-app-deployment.xml'
+# Post-processing result for this invocation; _propagate_junit prefers the
+# merged report only when this is zero.
+typeset -i postProcessRc=0
 
 # Define all test cases with initial "skipped" status
 typeset -A testStatus
@@ -260,7 +263,7 @@ function RunTestCase1 () {
     : "Monitoring build: ${latestBuildName}"
 
     if [[ -n "${latestBuildName}" ]]; then
-        if ! oc wait --for=condition=Complete build/${latestBuildName} -n e2e-opp --timeout=10m; then
+        if ! oc wait --for=jsonpath='{.status.phase}'=Complete build/${latestBuildName} -n e2e-opp --timeout=10m; then
             printf '%s\n' "ERROR: Build ${latestBuildName} in namespace e2e-opp did not complete" >&2
             case1FailureMsg="Build ${latestBuildName} in namespace e2e-opp did not complete"
             return 1
@@ -699,14 +702,14 @@ def lastn($d): split("/") | .[-$d:] | join("/");
     centralCa="$(oc get secret central-tls -n stackrox -o jsonpath='{.data.ca\.pem}' | base64 -d)" || centralCa=''
     typeset -a acsCaCandidates=()
     if [[ -n "${centralCa}" ]]; then
-        printf '%s\n' "${centralCa}" > /tmp/acs-central-ca.crt
-        acsCaCandidates+=( /tmp/acs-central-ca.crt )
+        printf '%s\n' "${centralCa}" > "${acsPassDir}/acs-central-ca.crt"
+        acsCaCandidates+=( "${acsPassDir}/acs-central-ca.crt" )
     fi
     typeset ingressCaBundle=''
     ingressCaBundle="$(oc get configmap default-ingress-cert -n openshift-config-managed -o jsonpath='{.data.ca-bundle\.crt}')" || ingressCaBundle=''
     if [[ -n "${ingressCaBundle}" ]]; then
-        printf '%s\n' "${ingressCaBundle}" > /tmp/acs-ingress-ca.crt
-        acsCaCandidates+=( /tmp/acs-ingress-ca.crt )
+        printf '%s\n' "${ingressCaBundle}" > "${acsPassDir}/acs-ingress-ca.crt"
+        acsCaCandidates+=( "${acsPassDir}/acs-ingress-ca.crt" )
     fi
     typeset saCaBundle='/var/run/secrets/kubernetes.io/serviceaccount/ca.crt'
     if [[ -f "${saCaBundle}" ]]; then
@@ -727,7 +730,7 @@ def lastn($d): split("/") | .[-$d:] | join("/");
     if [[ -z "${acsCaFile}" ]]; then
         acsFailureMsg="Could not verify the ACS Central route certificate for ${acsHost} with Central's serving CA (secret stackrox/central-tls), the ingress router CA or the service CA bundle; refusing to send the admin credential over unverified TLS"
         printf '%s\n' "ERROR: ${acsFailureMsg}" >&2
-        rm -rf "${acsPassDir}" /tmp/acs-ingress-ca.crt /tmp/acs-central-ca.crt
+        rm -rf "${acsPassDir}"
         RecordTestResult "test-acs-integration" "failed" "${acsFailureMsg}" "0"
         return 1
     fi
@@ -802,7 +805,7 @@ def lastn($d): split("/") | .[-$d:] | join("/");
         sleep "${sleepRemaining}"
     done
 
-    rm -rf "${acsPassDir}" /tmp/acs-ingress-ca.crt /tmp/acs-central-ca.crt
+    rm -rf "${acsPassDir}"
 
     if [ "${isImageFound}" != true ]; then
         typeset -i elapsed=$(( $(date +%s) - acsPhaseStart ))
@@ -858,15 +861,16 @@ fi
 # (jUnit.xml) is not picked up by the prow JUnit viewer (lowercase junit prefix
 # required) and collides with other steps in shared storage.
 PostProcessJunit () {
-    typeset -i postProcessRc=0
+    postProcessRc=0
     if type -t ExitTrap--PostProcessPrep 1>/dev/null; then
-        ExitTrap--PostProcessPrep junit--interop-acm-security-scan-ctr-img-acs-app-deployment.xml
+        ExitTrap--PostProcessPrep junit--interop-acm-security-scan-ctr-img-acs-app-deployment.xml "${junitFile}"
         postProcessRc=$?
         if (( postProcessRc != 0 )); then
             printf '%s\n' "WARNING: junit post-processing failed (rc=${postProcessRc})" >&2
         fi
     else
         printf '%s\n' "WARNING: ExitTrap--PostProcessPrep not available, skipping junit remapping" >&2
+        postProcessRc=1
     fi
     true
 }

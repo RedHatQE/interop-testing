@@ -32,7 +32,7 @@ _opp_cleanup() {
     -e 's|://[^:@/]*:[^:@/]*@|://[REDACTED]:[REDACTED]@|g' \
     "${_xtrace_log}" >"${_xtrace_redacted}"; then
     if [[ ${_exit_code} -ne 0 && -n "${ARTIFACT_DIR:-}" ]]; then
-      if cp "${_xtrace_redacted}" "${ARTIFACT_DIR}/"; then
+      if cp "${_xtrace_redacted}" "${ARTIFACT_DIR}/xtrace-$(basename "$0" .sh)-${_scratchDir##*-}.log.redacted"; then
         echo ">>> TRACE: xtrace log saved to artifacts (exit code ${_exit_code})" >&2
       else
         echo '>>> TRACE: could not copy the xtrace log to artifacts' >&2
@@ -68,6 +68,8 @@ mkdir -p "${ARTIFACT_DIR}"
 # post-processing renames the suite with the template composed below and
 # merges this file into junit--interop-quay-smoke-acs-odf-registry.xml.
 typeset junitFile="${ARTIFACT_DIR}/junit_interop-quay-smoke-acs-odf-registry.xml"
+typeset mergedJunitFile='junit--interop-quay-smoke-acs-odf-registry.xml'
+typeset -i _mergeSucceeded=0
 
 # Suite naming for the JUnit post-processing library: compose its suite-name
 # template from the component-suffixed prefix variable the consuming job sets.
@@ -180,7 +182,7 @@ _propagate_junit () {
     if [[ -s "${SHARED_DIR}/${mergedReport}" ]]; then
         return 0
     fi
-    if [[ -s "${ARTIFACT_DIR:-}/${mergedReport}" ]]; then
+    if (( _mergeSucceeded )) && [[ -s "${ARTIFACT_DIR:-}/${mergedReport}" ]]; then
         cp "${ARTIFACT_DIR}/${mergedReport}" "${SHARED_DIR}/" || true
         return 0
     fi
@@ -225,12 +227,16 @@ PostProcessJunit () {
     # status is inspected instead.
     typeset -i postProcessRc=0
     if type -t ExitTrap--PostProcessPrep 1>/dev/null; then
-        ExitTrap--PostProcessPrep junit--interop-quay-smoke-acs-odf-registry.xml
+        ExitTrap--PostProcessPrep "${mergedJunitFile}" "${junitFile}"
         postProcessRc=$?
-        if (( postProcessRc != 0 )); then
+        if (( postProcessRc == 0 )); then
+            _mergeSucceeded=1
+        else
+            _mergeSucceeded=0
             echo "WARNING: junit post-processing failed (rc=${postProcessRc}); the raw report is kept" >&2
         fi
     else
+        _mergeSucceeded=0
         echo "WARNING: ExitTrap--PostProcessPrep not available, skipping junit remapping" >&2
     fi
     true
@@ -311,11 +317,15 @@ function GetQuayAuth () {
     QUAY_PASSWORD=""
     QUAY_TOKEN=""
 
-    if oc get secret quayadmin -n "${QUAY_NS}" -o name 1>/dev/null; then
-        QUAY_TOKEN="$(oc get secret quayadmin -n "${QUAY_NS}" -o jsonpath='{.data.token}' | base64 -d)" || QUAY_TOKEN=""
-        QUAY_PASSWORD="$(oc get secret quayadmin -n "${QUAY_NS}" -o jsonpath='{.data.password}' | base64 -d)" || QUAY_PASSWORD=""
+    typeset _quaySecretExists=false
+    if oc get secret quayadmin -n "${QUAY_NS}" -o name 1>/dev/null 2>&1; then
+        _quaySecretExists=true
+    fi
+    if [[ "${_quaySecretExists}" == true ]]; then
+        QUAY_TOKEN="$(oc get secret quayadmin -n "${QUAY_NS}" -o jsonpath='{.data.token}' 2>/dev/null | base64 -d)" || QUAY_TOKEN=""
+        QUAY_PASSWORD="$(oc get secret quayadmin -n "${QUAY_NS}" -o jsonpath='{.data.password}' 2>/dev/null | base64 -d)" || QUAY_PASSWORD=""
         QUAY_USER="quayadmin"
-        if [[ -n "${QUAY_TOKEN}" || -n "${QUAY_PASSWORD}" ]]; then
+        if [[ -n "${QUAY_TOKEN}" ]]; then
             authOk=true
             echo "INFO: Quay credentials obtained from quayadmin secret" >&2
         fi
@@ -334,11 +344,14 @@ function GetQuayAuth () {
 
     if [[ "${authOk}" == false ]]; then
         typeset initPassword=''
-        initPassword="$(python3 -c "import secrets,string; print(''.join(secrets.choice(string.ascii_letters+string.digits) for _ in range(20)))")"
-        # Persist the generated credential BEFORE initialization so a
-        # post-initialize failure cannot leave an initialized instance
-        # without recoverable credentials.
-        if ! ( QUAY_PASSWORD="${initPassword}" QUAY_NS="${QUAY_NS}" python3 -c "
+        if [[ "${_quaySecretExists}" == false ]]; then
+            initPassword="$(python3 -c "import secrets,string; print(''.join(secrets.choice(string.ascii_letters+string.digits) for _ in range(20)))")"
+            # Persist the generated credential with create-only so a
+            # concurrent run that already reserved the Secret is not
+            # overwritten.
+            typeset _createErrFile="${_scratchDir}/quayadmin-create.err"
+            typeset -i _createRc=0
+            if ! ( QUAY_PASSWORD="${initPassword}" QUAY_NS="${QUAY_NS}" python3 -c "
 import base64, json, os
 print(json.dumps({
     'apiVersion': 'v1',
@@ -349,11 +362,48 @@ print(json.dumps({
         'username': base64.b64encode(b'quayadmin').decode(),
         'password': base64.b64encode(os.environ['QUAY_PASSWORD'].encode()).decode(),
     }}))
-" | oc apply -f - >/dev/null 2>&1 ); then
-            echo "ERROR: could not persist the Quay admin credential Secret; initialization aborted so the instance remains recoverable" >&2
-            export QUAY_USER QUAY_PASSWORD QUAY_TOKEN
-            "${xtraceOn}" && set -x
-            return 1
+" | oc create -f - >/dev/null 2>"${_createErrFile}" ); then
+                _createRc=$?
+            else
+                rm -f "${_createErrFile}"
+            fi
+            if (( _createRc != 0 )); then
+                typeset _createErr=''
+                _createErr="$(cat "${_createErrFile}" 2>/dev/null || true)"
+                rm -f "${_createErrFile}"
+                if grep -qi "AlreadyExists" <<< "${_createErr}" || grep -qi "already exists" <<< "${_createErr}"; then
+                    QUAY_PASSWORD="$(oc get secret quayadmin -n "${QUAY_NS}" -o jsonpath='{.data.password}' 2>/dev/null | base64 -d 2>/dev/null)" || QUAY_PASSWORD=""
+                    QUAY_USER="quayadmin"
+                    if [[ -z "${QUAY_PASSWORD}" ]]; then
+                        echo "ERROR: concurrent credential reservation found but the persisted password could not be read" >&2
+                        export QUAY_USER QUAY_PASSWORD QUAY_TOKEN
+                        "${xtraceOn}" && set -x
+                        return 1
+                    fi
+                    initPassword="${QUAY_PASSWORD}"
+                    echo "INFO: concurrent credential reservation detected; using the existing reservation" >&2
+                else
+                    echo "ERROR: could not persist the Quay admin credential Secret; initialization aborted so the instance remains recoverable" >&2
+                    export QUAY_USER QUAY_PASSWORD QUAY_TOKEN
+                    "${xtraceOn}" && set -x
+                    return 1
+                fi
+            else
+                QUAY_USER="quayadmin"
+                QUAY_PASSWORD="${initPassword}"
+            fi
+        else
+            # Secret present but token missing: pending reservation,
+            # resume initialization with the pending password.
+            if [[ -z "${QUAY_PASSWORD}" ]]; then
+                echo "ERROR: the persisted Quay credential Secret is present but contains no password and no token; the instance needs manual recovery" >&2
+                export QUAY_USER QUAY_PASSWORD QUAY_TOKEN
+                "${xtraceOn}" && set -x
+                return 1
+            fi
+            initPassword="${QUAY_PASSWORD}"
+            QUAY_USER="quayadmin"
+            echo "INFO: found pending Quay credential without token; resuming initialization" >&2
         fi
         typeset initResult=''
         typeset initHttp='000'
@@ -402,20 +452,48 @@ print(json.dumps({
             fi
         fi
         if [[ "${authOk}" == false ]]; then
-            # The initialize call may report the instance is already
-            # initialized; in that case read the persisted Secret.
+            # The initialize call may report already initialized; the
+            # pending password may have been accepted by an earlier run
+            # whose token write failed. Verify the password works.
             if grep -qi "already initialized" <<< "${initResult}" || grep -qi "already initialized" <<< "${initRaw}" || [[ "${initHttp}" == "400" && "${initResult}" == *"already"* ]]; then
-                typeset persistedToken='' persistedPassword=''
-                persistedToken="$(oc get secret quayadmin -n "${QUAY_NS}" -o jsonpath='{.data.token}' 2>/dev/null | base64 -d)" || persistedToken=""
-                persistedPassword="$(oc get secret quayadmin -n "${QUAY_NS}" -o jsonpath='{.data.password}' 2>/dev/null | base64 -d)" || persistedPassword=""
-                if [[ -n "${persistedToken}" || -n "${persistedPassword}" ]]; then
-                    QUAY_USER="quayadmin"
-                    QUAY_PASSWORD="${persistedPassword}"
-                    QUAY_TOKEN="${persistedToken}"
-                    authOk=true
-                    echo "INFO: Quay instance already initialized; credentials obtained from persisted Secret" >&2
-                else
-                    echo "ERROR: Quay instance already initialized but the persisted credential Secret is absent" >&2
+                typeset _verifyCookie="${_scratchDir}/quay-verify-cookies.txt"
+                typeset _verifyCsrf=''
+                typeset _verifyOk=false
+                _verifyCsrf="$(curl -fsSL "${quayTlsOpts[@]}" --connect-timeout 15 --max-time 30 "https://${QUAY_HOST}/csrf_token" -c "${_verifyCookie}" | python3 -c "import sys,json; print(json.load(sys.stdin).get('csrf_token',''))" 2>/dev/null)" || _verifyCsrf=""
+                if [[ -n "${_verifyCsrf}" ]]; then
+                    typeset _signinResult=''
+                    _signinResult="$( QUAY_USER="${QUAY_USER}" QUAY_PASSWORD="${QUAY_PASSWORD}" python3 -c "import json, os; print(json.dumps({'username': os.environ['QUAY_USER'], 'password': os.environ['QUAY_PASSWORD']}))" | curl -fsSL "${quayTlsOpts[@]}" --connect-timeout 15 --max-time 30 -X POST "https://${QUAY_HOST}/api/v1/signin" -H "Content-Type: application/json" -H "X-CSRF-Token: ${_verifyCsrf}" -b "${_verifyCookie}" -c "${_verifyCookie}" -d @- 2>&1)" || _signinResult=""
+                    typeset _signinOk=''
+                    _signinOk="$(printf '%s' "${_signinResult}" | python3 -c "import sys,json; print(json.load(sys.stdin).get('success',''))" 2>/dev/null)" || _signinOk=""
+                    if [[ "${_signinOk}" == "True" ]]; then
+                        _verifyOk=true
+                        typeset _verifyToken=''
+                        _verifyToken="$(printf '%s' "${_signinResult}" | python3 -c "import sys,json; print(json.load(sys.stdin).get('token',''))" 2>/dev/null)" || _verifyToken=""
+                        if [[ -n "${_verifyToken}" ]]; then
+                            QUAY_TOKEN="${_verifyToken}"
+                            ( QUAY_TOKEN="${QUAY_TOKEN}" QUAY_PASSWORD="${QUAY_PASSWORD}" QUAY_NS="${QUAY_NS}" python3 -c "
+import base64, json, os
+print(json.dumps({
+    'apiVersion': 'v1',
+    'kind': 'Secret',
+    'metadata': {'name': 'quayadmin', 'namespace': os.environ['QUAY_NS']},
+    'type': 'Opaque',
+    'data': {
+        'username': base64.b64encode(b'quayadmin').decode(),
+        'password': base64.b64encode(os.environ['QUAY_PASSWORD'].encode()).decode(),
+        'token': base64.b64encode(os.environ['QUAY_TOKEN'].encode()).decode(),
+    }}))
+" | oc apply -f - ) >/dev/null 2>&1 || echo "WARNING: could not persist the quayadmin credential with token after verification; the password is already persisted" >&2
+                        fi
+                        QUAY_USER="quayadmin"
+                        QUAY_PASSWORD="${initPassword}"
+                        authOk=true
+                        echo "INFO: Quay credential verified via signin; the persisted password was already accepted by Quay" >&2
+                    fi
+                fi
+                rm -f "${_verifyCookie}"
+                if [[ "${authOk}" == false ]]; then
+                    echo "ERROR: Quay reports already initialized but the persisted credential was not accepted by Quay and the instance needs manual recovery" >&2
                 fi
             fi
         fi
@@ -1171,7 +1249,7 @@ print(json.dumps(ops))
         fi
         typeset patchErr=''
         patchErr="$(cat "${patchErrFile}" 2>/dev/null || true)"
-        if grep -q "the object has been modified" <<< "${patchErr}"; then
+        if grep -q "the object has been modified" <<< "${patchErr}" || { grep -q "resourceVersion" <<< "${patchErr}" && { grep -q "testing value" <<< "${patchErr}" || grep -q "Invalid value" <<< "${patchErr}"; }; }; then
             if (( buildAttempt == 3 )); then
                 echo "ERROR: the Central trust patch kept conflicting with concurrent updates (3 attempts)" >&2
                 rm -f "${patchErrFile}"

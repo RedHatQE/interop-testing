@@ -31,6 +31,7 @@ typeset junitFile="${ARTIFACT_DIR}/junit_interop-acm-policy-set-opp-bundle-deplo
 # Report name the post-processing helper merges into and writes to the
 # SHARED_DIR root; the EXIT-trap fallback copy looks for it there.
 typeset mergedJunitFile='junit--interop-acm-policy-set-opp-bundle-deployment.xml'
+typeset -i mergeSucceeded=0
 
 # Suite naming for the JUnit post-processing library: compose its suite-name
 # template from the component-suffixed prefix variable the consuming job sets.
@@ -131,7 +132,7 @@ _propagate_junit () {
     if [[ -s "${SHARED_DIR}/${mergedJunitFile}" ]]; then
         return 0
     fi
-    if [[ -s "${ARTIFACT_DIR}/${mergedJunitFile}" ]]; then
+    if (( mergeSucceeded )) && [[ -s "${ARTIFACT_DIR}/${mergedJunitFile}" ]]; then
         cp "${ARTIFACT_DIR}/${mergedJunitFile}" "${SHARED_DIR}/" || printf '%s\n' "WARNING: failed to copy ${ARTIFACT_DIR}/${mergedJunitFile} to ${SHARED_DIR}/" >&2
     else
         cp "${junitFile}" "${SHARED_DIR}/" || printf '%s\n' "WARNING: failed to copy ${junitFile} to ${SHARED_DIR}/" >&2
@@ -175,13 +176,19 @@ fi
 PostProcessJunit () {
     typeset -i postProcessRc=0
     if type -t ExitTrap--PostProcessPrep 1>/dev/null; then
-        ExitTrap--PostProcessPrep "${mergedJunitFile}"
+        ExitTrap--PostProcessPrep "${mergedJunitFile}" "${junitFile}"
         postProcessRc=$?
         if (( postProcessRc != 0 )); then
             echo "WARNING: junit post-processing failed (rc=${postProcessRc})" >&2
         fi
+        if (( postProcessRc == 0 )); then
+            mergeSucceeded=1
+        else
+            mergeSucceeded=0
+        fi
     else
         echo "WARNING: ExitTrap--PostProcessPrep not available, skipping junit remapping" >&2
+        mergeSucceeded=0
     fi
     true
 }
@@ -396,12 +403,37 @@ if [[ "${quayFound}" == "false" ]]; then
     fi
     RecordResult "quay-registry-available" "passed" "" "$(( $(date +%s) - quayStart ))"
   else
-    printf '%s\n' "Warning: no QuayRegistry found in namespaces: ${quayNamespacesArr[*]} after waiting 2 minutes for its creation in local-quay" >&2
-    if [[ "${quaySearchIncomplete}" == "true" ]]; then
-      RecordResult "quay-registry-available" "failed" "No QuayRegistry found in namespaces: ${quayNamespacesArr[*]} (waited 2 minutes for creation in local-quay) but the search was incomplete due to one or more query failures" "$(( $(date +%s) - quayStart ))"
-      exit 1
+    typeset _quayFollowJson=""
+    typeset -i _quayFollowRc=0
+    typeset -i _quayFollowCount=0
+    typeset _quayFollowHandled=false
+    _quayFollowJson="$(oc get quayregistry -n local-quay --request-timeout=60s -o json 2>&1)" || _quayFollowRc=$?
+    if (( _quayFollowRc != 0 )); then
+      printf '%s\n' "Warning: could not query QuayRegistry in namespace local-quay after wait failure (rc=${_quayFollowRc}): ${_quayFollowJson}" >&2
+      quaySearchIncomplete=true
     else
-      RecordResult "quay-registry-available" "skipped" "No QuayRegistry found in namespaces: ${quayNamespacesArr[*]} (waited 2 minutes for creation in local-quay)" "$(( $(date +%s) - quayStart ))"
+      if ! _quayFollowCount="$(printf '%s' "${_quayFollowJson}" | jq '.items | length')"; then
+        printf '%s\n' "Warning: could not count QuayRegistry objects in namespace local-quay after wait failure" >&2
+        quaySearchIncomplete=true
+      elif (( _quayFollowCount > 0 )); then
+        if ! oc wait quayregistry --all -n local-quay --for condition=Available=True --timeout=10m; then
+          RecordResult "quay-registry-available" "failed" "QuayRegistry in namespace local-quay did not become Available within 10 minutes" "$(( $(date +%s) - quayStart ))"
+          oc get quayregistry -n local-quay --ignore-not-found -o yaml || true
+          oc describe quayregistry -n local-quay || true
+          exit 1
+        fi
+        RecordResult "quay-registry-available" "passed" "" "$(( $(date +%s) - quayStart ))"
+        _quayFollowHandled=true
+      fi
+    fi
+    if [[ "${_quayFollowHandled}" == "false" ]]; then
+      printf '%s\n' "Warning: no QuayRegistry found in namespaces: ${quayNamespacesArr[*]} after waiting 2 minutes for its creation in local-quay" >&2
+      if [[ "${quaySearchIncomplete}" == "true" ]]; then
+        RecordResult "quay-registry-available" "failed" "No QuayRegistry found in namespaces: ${quayNamespacesArr[*]} (waited 2 minutes for creation in local-quay) but the search was incomplete due to one or more query failures" "$(( $(date +%s) - quayStart ))"
+        exit 1
+      else
+        RecordResult "quay-registry-available" "skipped" "No QuayRegistry found in namespaces: ${quayNamespacesArr[*]} (waited 2 minutes for creation in local-quay)" "$(( $(date +%s) - quayStart ))"
+      fi
     fi
   fi
 fi
@@ -687,12 +719,12 @@ ExpectedPolicyNamesRetry () {
   typeset setsJson=''
   typeset names=''
   typeset -i try=0 rc=0
-  if ! setsJson="$(FetchPolicySetsJson "${phase}")"; then
-    rc=$?
+  setsJson="$(FetchPolicySetsJson "${phase}")" || rc=$?
+  if (( rc != 0 )); then
     return "${rc}"
   fi
-  if ! names="$(ExpectedPolicyNames "${setsJson}")"; then
-    rc=$?
+  names="$(ExpectedPolicyNames "${setsJson}")" || rc=$?
+  if (( rc != 0 )); then
     printf '[%s] ERROR: could not read PolicySet membership %s (rc=%d)\n' "$(date -u +%FT%TZ)" "${phase}" "${rc}" >&2
     return "${rc}"
   fi
@@ -821,9 +853,9 @@ while :; do
     printf '%s\n' "${prevSet}" | sed 's|^|policy/|' | FilterSkippedPolicies > "${_applyFilterTmp}"
     typeset -a _applyPipeStatus=("${PIPESTATUS[@]}")
     set -e
-    if (( _applyPipeStatus[2] != 0 )); then
-      printf '[%s] ERROR: failed to filter policy list before the compliance wait (rc=%d)\n' "$(date -u +%FT%TZ)" "${_applyPipeStatus[2]}" >&2
-      RecordResult "policies-compliant" "failed" "Failed to build the filtered policy list for the compliance wait: the filter pipeline failed (rc=${_applyPipeStatus[2]})${complianceSkipNote}" "$(( $(date +%s) - complianceStart ))"
+    if (( _applyPipeStatus[0] != 0 || _applyPipeStatus[1] != 0 || _applyPipeStatus[2] != 0 )); then
+      printf '[%s] ERROR: failed to filter policy list before the compliance wait (rc=%s)\n' "$(date -u +%FT%TZ)" "${_applyPipeStatus[*]}" >&2
+      RecordResult "policies-compliant" "failed" "Failed to build the filtered policy list for the compliance wait: the filter pipeline failed (rc=${_applyPipeStatus[*]})${complianceSkipNote}" "$(( $(date +%s) - complianceStart ))"
       rm -f "${_applyFilterTmp}"
       exit 1
     fi
@@ -949,9 +981,9 @@ while :; do
   printf '%s\n' "${complianceStableSet}" | sed 's|^|policy/|' | FilterSkippedPolicies > "${_recheckFilterTmp}"
   typeset -a _recheckPipeStatus=("${PIPESTATUS[@]}")
   set -e
-  if (( _recheckPipeStatus[2] != 0 )); then
-    printf '[%s] ERROR: failed to filter policy list for the recheck wait (rc=%d)\n' "$(date -u +%FT%TZ)" "${_recheckPipeStatus[2]}" >&2
-    RecordResult "policies-compliant" "failed" "Failed to build the filtered policy list for the recheck wait: the filter pipeline failed (rc=${_recheckPipeStatus[2]})${complianceSkipNote}" "$(( $(date +%s) - complianceStart ))"
+  if (( _recheckPipeStatus[0] != 0 || _recheckPipeStatus[1] != 0 || _recheckPipeStatus[2] != 0 )); then
+    printf '[%s] ERROR: failed to filter policy list for the recheck wait (rc=%s)\n' "$(date -u +%FT%TZ)" "${_recheckPipeStatus[*]}" >&2
+    RecordResult "policies-compliant" "failed" "Failed to build the filtered policy list for the recheck wait: the filter pipeline failed (rc=${_recheckPipeStatus[*]})${complianceSkipNote}" "$(( $(date +%s) - complianceStart ))"
     rm -f "${_recheckFilterTmp}"
     exit 1
   fi
@@ -981,8 +1013,8 @@ while :; do
   # responses.
   typeset policySetsJson=''
   typeset -i policySetsFetchRc=0
-  if ! policySetsJson="$(FetchPolicySetsJson "for the acceptance check")"; then
-    policySetsFetchRc=$?
+  policySetsJson="$(FetchPolicySetsJson "for the acceptance check")" || policySetsFetchRc=$?
+  if (( policySetsFetchRc != 0 )); then
     RecordResult "policies-compliant" "failed" "Could not read the PolicySet objects to verify the openshift-plus bundle membership${complianceSkipNote}" "$(( $(date +%s) - complianceStart ))"
     exit 1
   fi

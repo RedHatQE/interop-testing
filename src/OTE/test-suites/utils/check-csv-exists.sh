@@ -9,13 +9,18 @@ set -euxo pipefail; shopt -s inherit_errexit
 
 typeset pattern="${1:?CSV pattern required}"
 
+typeset csvStderr="$(mktemp)"
 typeset csvNames=""
 typeset -i csvRc=0
-csvNames="$(oc get csv -A -o name 2>&1 | sed 's|^.*/||')" || csvRc=$?
+csvNames="$(oc get csv -A -o name 2>"${csvStderr}" | sed 's|^.*/||')" || csvRc=$?
 if (( csvRc != 0 )); then
-    echo "FAIL: Could not list CSVs (oc get csv -A failed): ${csvNames}" >&2
+    typeset csvErr=""
+    csvErr="$(cat "${csvStderr}" 2>/dev/null || true)"
+    echo "FAIL: Could not list CSVs (oc get csv -A failed): ${csvErr} ${csvNames}" >&2
+    rm -f "${csvStderr}"
     exit 1
 fi
+rm -f "${csvStderr}"
 
 if grep -qiF -e "${pattern}" <<<"${csvNames}"; then
     : "PASS: CSV found matching pattern: ${pattern}"

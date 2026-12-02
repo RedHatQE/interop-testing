@@ -28,7 +28,7 @@ Reusable test utility scripts referenced by scenario JSON files via `${OTE__TS__
 
 ## Exit Codes
 
-The check scripts exit 0 on pass and 1 on fail. Skipping is expressed at the runner level: `ote.sh` scripts exit 200 (the adapter skip signal) to report a skip, and record skipped cases in JUnit XML (`<skipped>`).
+The check scripts exit 0 on pass and nonzero on fail, typically 1. Skipping is expressed at the runner level: `ote.sh` scripts exit 200 as the adapter skip signal, which does not itself create JUnit XML; scenario runners produce their JUnit reports separately through their own report generation, such as `GenerateJunit` and `RecordResult` in the `ote.sh` runners, and record skipped cases in JUnit XML (`<skipped>`).
 
 ## Best Practices
 

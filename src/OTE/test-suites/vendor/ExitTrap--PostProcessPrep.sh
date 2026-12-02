@@ -23,6 +23,8 @@ function ExitTrap--PostProcessPrep () {(
 #       trap '
 #           ExitTrap--PostProcessPrep jUnit--<unique-merge-filename>.xml
 #       ' EXIT
+#       Optional explicit JUnit XML paths may follow the merged filename;
+#       when given, only those files are merged and the ARTIFACT_DIR scan is skipped.
 #
 #       Note: the upstream remote-fetch eval pattern is intentionally not
 #       supported by this vendored copy.
@@ -53,13 +55,24 @@ function ExitTrap--PostProcessPrep () {(
     # shellcheck source=./EnsureReqs.sh
     source "$(dirname "${BASH_SOURCE[0]}")/EnsureReqs.sh"; EnsureReqs yq
 
-    while IFS= read -r -d '' resultFile; do
-        grep -qE '<testsuites?\b' "${resultFile}" && xmlFiles+=("${resultFile}")
-    done 0< <(
-        find "${ARTIFACT_DIR}/" \
-            -type f -iname "*.xml" ! -name "${mergedFN}" \
-            -print0
-    )
+    if (( $# )); then
+        typeset explicitFile=''
+        for explicitFile in "$@"; do
+            if [[ ! -r "${explicitFile}" ]]; then
+                echo "WARNING: explicit JUnit input not found or not readable: ${explicitFile}" >&2
+                return 1
+            fi
+            xmlFiles+=("${explicitFile}")
+        done
+    else
+        while IFS= read -r -d '' resultFile; do
+            grep -qE '<testsuites?\b' "${resultFile}" && xmlFiles+=("${resultFile}")
+        done 0< <(
+            find "${ARTIFACT_DIR}/" \
+                -type f -iname "*.xml" ! -name "${mergedFN}" \
+                -print0
+        )
+    fi
 
     ((${#xmlFiles[@]})) || {
         : 'WARNING: No jUnit XML file found to process!'

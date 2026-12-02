@@ -28,6 +28,12 @@ The vendored files carry these local modifications, and no others:
   so a tar failure cannot block the merged report's copy into `SHARED_DIR`,
   and it warns and skips the merge when `ARTIFACT_DIR` is unset instead of
   aborting on an unbound variable.
+- `EnsureReqs.sh` reports an unsupported tool name on stderr and returns
+  failure instead of silently succeeding.
+- `ExitTrap--PostProcessPrep.sh` accepts optional explicit JUnit input paths
+  after the merged filename; when given, it uses exactly those files and
+  skips the `ARTIFACT_DIR` scan, and it validates that each explicit input
+  exists and is readable, warning and returning failure otherwise.
 
 `EnsureReqs.sh` installs missing tools from upstream release pages when they
 are not on `PATH`.  The scenario scripts only ever request `yq`, and the
