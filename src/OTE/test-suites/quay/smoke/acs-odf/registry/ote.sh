@@ -1409,11 +1409,6 @@ sys.exit(1)
           exit 1
       fi
 
-      if (( existingRc == 0 )); then
-          : "INFO: Quay integration already registered in ACS"
-          exit 0
-      fi
-
       typeset regUser='' regPass=''
       if [[ -n "${QUAY_TOKEN}" ]]; then
           regUser="\$oauthtoken"
@@ -1446,6 +1441,31 @@ payload = {
 }
 print(json.dumps(payload))
 ")
+
+      # A matching secure integration is re-put with the integration test
+      # enabled: reuse must prove the current Quay trust and credentials,
+      # not assume the registration from an earlier run still verifies.
+      if (( existingRc == 0 )); then
+          typeset reusePayload=''
+          reusePayload=$(printf '%s' "${regPayload}" | QUAY_INTEGRATION_ID="${existing}" python3 -c "
+import json, os, sys
+payload = json.load(sys.stdin)
+payload['id'] = os.environ['QUAY_INTEGRATION_ID']
+print(json.dumps(payload))
+") || exit 1
+          typeset -i reuseRc=0
+          printf '%s' "${reusePayload}" | curl -fsSL "${acsTlsOpts[@]}" --connect-timeout 15 --max-time 60 \
+              --config <(printf 'user = "admin:%s"\n' "$(cat "${acsPassFile}")") \
+              -X PUT "https://${acsHost}/v1/imageintegrations/${existing}" \
+              -H "Content-Type: application/json" \
+              -d @- >/dev/null || reuseRc=$?
+          if (( reuseRc != 0 )); then
+              echo "ERROR: the existing Quay integration ${existing} failed its integration test; the Quay trust or credentials are broken" >&2
+              exit 1
+          fi
+          : "INFO: Reused the existing Quay integration and verified its Quay trust"
+          exit 0
+      fi
 
       # An existing insecure integration is updated in place (PUT): deleting
       # first would leave the cluster without an integration when Central
