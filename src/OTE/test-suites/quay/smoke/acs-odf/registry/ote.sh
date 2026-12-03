@@ -183,9 +183,9 @@ _propagate_junit () {
     typeset mergedPerRunReport="junit--interop-quay-smoke-acs-odf-registry_${_scratchDir##*-}.xml"
     # A usable merged report is nonempty: a yq failure after opening its
     # output can leave an empty file beside a valid raw one.
-    if (( _mergeSucceeded )) && [[ -s "${SHARED_DIR}/${mergedReport}" ]]; then
-        return 0
-    fi
+    # No early return on a pre-existing stable report: with per-run staging
+    # only this function writes the stable name, so a successful merge must
+    # always replace whatever a previous run left there.
     if [[ -s "${ARTIFACT_DIR:-}/${mergedPerRunReport}" ]]; then
         if (( _mergeSucceeded )) || [[ ! -f "${junitFile}" ]] || [[ "${ARTIFACT_DIR}/${mergedPerRunReport}" -nt "${junitFile}" ]]; then
             cp "${ARTIFACT_DIR}/${mergedPerRunReport}" "${SHARED_DIR}/${mergedReport}" || true
@@ -1635,10 +1635,17 @@ function RunAcsScan () {
     acsScanRequestedAt=$(date +%s)
     typeset -i acsScanFirstRequestedAt=0
     acsScanFirstRequestedAt="${acsScanRequestedAt}"
+    # A scan result is only attributable to this run's TLS-verified
+    # integration after at least one scan request from this run succeeded;
+    # a fresh timestamp alone could come from a scan another trigger
+    # produced.
+    typeset -i acsScanRequestOk=0
     typeset -i _initialRemaining=$(( acsPollDeadline - $(date +%s) ))
     typeset -i _initialReqTimeout=60
     (( _initialRemaining < _initialReqTimeout )) && _initialReqTimeout="${_initialRemaining}"
-    if ! RequestAcsScan "${acsHost}" "${scanTarget}" "${_initialReqTimeout}"; then
+    if RequestAcsScan "${acsHost}" "${scanTarget}" "${_initialReqTimeout}"; then
+        acsScanRequestOk=1
+    else
         typeset -i _postReqRemaining=$(( acsPollDeadline - $(date +%s) ))
         if (( _postReqRemaining <= 0 )) || (( attempts >= maxAttempts )); then
             elapsed=$(( $(date +%s) - start ))
@@ -1755,10 +1762,13 @@ else:
     print(scanTime)
     sys.exit(1)
 " 2>"${detailErrFile}")" || freshRc=$?
-                    if (( freshRc == 0 )); then
+                    if (( freshRc == 0 )) && (( acsScanRequestOk )); then
                         elapsed=$(( $(date +%s) - start ))
                         RecordResult "${testName}" "passed" "" "${elapsed}"
                         return 0
+                    elif (( freshRc == 0 )); then
+                        staleCount=$(( staleCount + 1 ))
+                        echo "INFO: ACS image ${matchedImageId} has a fresh scanTime ${freshScanTime} but no scan request from this run has succeeded yet; waiting for a successful request" >&2
                     elif (( freshRc == 1 )); then
                         staleCount=$(( staleCount + 1 ))
                         lastStaleScanTime="${freshScanTime}"
@@ -1806,10 +1816,14 @@ else:
                 typeset -i _rescanTimeout=60
                 typeset -i _rescanBudget=$(( _rescanRemaining - 10 ))
                 (( _rescanBudget < _rescanTimeout )) && _rescanTimeout="${_rescanBudget}"
-                RequestAcsScan "${acsHost}" "${scanTarget}" "${_rescanTimeout}" || true
+                if RequestAcsScan "${acsHost}" "${scanTarget}" "${_rescanTimeout}"; then
+                    acsScanRequestOk=1
+                fi
                 acsScanRequestedAt=$(date +%s)
+            elif (( _nextAttempt < maxAttempts )); then
+                : "ACS polling phase has too little time left for a rescan; skipping it so a query can still run"
             else
-                : "ACS polling phase budget exhausted or attempt limit reached; skipping final rescan"
+                : "ACS polling phase attempt limit reached; skipping final rescan"
                 break
             fi
         fi
@@ -1837,7 +1851,9 @@ else:
     done
 
     elapsed=$(( $(date +%s) - start ))
-    if (( staleCount > 0 )); then
+    if (( acsScanRequestOk == 0 )); then
+        RecordResult "${testName}" "failed" "No scan request from this run succeeded within ${waitMinutes} minutes (last error: ${lastQueryError:-unknown}); a matching result could not be attributed to the TLS-verified Quay integration" "${elapsed}"
+    elif (( staleCount > 0 )); then
         typeset floorIso=''
         floorIso="$(date -u -d "@${lastStaleRequiredFloor}" +"%Y-%m-%dT%H:%M:%SZ" 2>/dev/null || printf '%s' "${lastStaleRequiredFloor}")"
         RecordResult "${testName}" "failed" "ACS scan is stale: scanTime ${lastStaleScanTime} is before required floor ${floorIso} (epoch ${lastStaleRequiredFloor}, first request ${acsScanFirstRequestedAt} minus 5s tolerance); no fresh scan appeared within ${waitMinutes} minutes (${staleCount} stale results)" "${elapsed}"

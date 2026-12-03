@@ -132,9 +132,9 @@ EOF
 # shellcheck disable=SC2317
 _propagate_junit () {
     [[ -n "${SHARED_DIR:-}" ]] || return 0
-    if (( mergeSucceeded )) && [[ -s "${SHARED_DIR}/${mergedJunitFile}" ]]; then
-        return 0
-    fi
+    # No early return on a pre-existing stable report: with per-run staging
+    # only this function writes the stable name, so a successful merge must
+    # always replace whatever a previous run left there.
     if [[ -s "${ARTIFACT_DIR}/${mergedJunitFilePerRun}" ]] && { (( mergeSucceeded )) || [[ ! -e "${junitFile}" ]] || [[ "${ARTIFACT_DIR}/${mergedJunitFilePerRun}" -nt "${junitFile}" ]]; }; then
         cp "${ARTIFACT_DIR}/${mergedJunitFilePerRun}" "${SHARED_DIR}/${mergedJunitFile}" || printf '%s\n' "WARNING: failed to copy ${ARTIFACT_DIR}/${mergedJunitFilePerRun} to ${SHARED_DIR}/" >&2
         rm -f "${SHARED_DIR}/${mergedJunitFilePerRun}" || true
@@ -468,6 +468,32 @@ if [[ "${quayFound}" == "false" ]]; then
       done
       if [[ "${_quayPollHandled}" == "true" ]]; then
         : "QuayRegistry appeared during polling and was handled"
+      else
+        # One final query at the deadline: the last in-loop query's snapshot
+        # can predate the deadline, so a registry that appeared in that gap
+        # must still be checked before absence is recorded.
+        _quayPollJson="$(oc get quayregistry -n local-quay --request-timeout=60s -o json 2>&1)" || _quayPollRc=$?
+        if (( _quayPollRc != 0 )); then
+          if [[ "${_quayPollJson,,}" != *"doesn't have a resource type"* ]] && [[ "${_quayPollJson,,}" != *"no resources found"* ]]; then
+            printf '%s\n' "Warning: could not query QuayRegistry in namespace local-quay at the deadline (rc=${_quayPollRc}): ${_quayPollJson}" >&2
+            quaySearchIncomplete=true
+          fi
+        elif ! _quayPollCount="$(printf '%s' "${_quayPollJson}" | jq '.items | length')"; then
+          printf '%s\n' "Warning: could not count QuayRegistry objects in namespace local-quay at the deadline" >&2
+          quaySearchIncomplete=true
+        elif (( _quayPollCount > 0 )); then
+          if ! oc wait quayregistry --all -n local-quay --for condition=Available=True --timeout=10m; then
+            RecordResult "quay-registry-available" "failed" "QuayRegistry in namespace local-quay did not become Available within 10 minutes" "$(( $(date +%s) - quayStart ))"
+            oc get quayregistry -n local-quay --ignore-not-found -o yaml || true
+            oc describe quayregistry -n local-quay || true
+            exit 1
+          fi
+          RecordResult "quay-registry-available" "passed" "" "$(( $(date +%s) - quayStart ))"
+          _quayPollHandled=true
+        fi
+      fi
+      if [[ "${_quayPollHandled}" == "true" ]]; then
+        : "QuayRegistry appeared during polling or at the deadline and was handled"
       else
         printf '%s\n' "Warning: no QuayRegistry found in namespaces: ${quayNamespacesArr[*]} after waiting 2 minutes for its creation in local-quay" >&2
         if [[ "${quaySearchIncomplete}" == "true" ]]; then

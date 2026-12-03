@@ -15,9 +15,9 @@ umask 077
 # shellcheck disable=SC2317
 _propagate_junit () {
     [[ -n "${SHARED_DIR:-}" ]] || return 0
-    if (( postProcessRc == 0 )) && [[ -s "${SHARED_DIR}/${mergedJunitFile}" ]]; then
-        return 0
-    fi
+    # No early return on a pre-existing stable report: with per-run staging
+    # only this function writes the stable name, so a successful merge must
+    # always replace whatever a previous run left there.
     if [[ -s "${ARTIFACT_DIR}/${mergedJunitFilePerRun}" ]]; then
         if (( postProcessRc == 0 )) || [[ ! -f "${junitFile}" ]] || [[ "${ARTIFACT_DIR}/${mergedJunitFilePerRun}" -nt "${junitFile}" ]]; then
             cp "${ARTIFACT_DIR}/${mergedJunitFilePerRun}" "${SHARED_DIR}/${mergedJunitFile}" || echo "WARNING: Failed to copy merged JUnit report to SHARED_DIR" >&2
