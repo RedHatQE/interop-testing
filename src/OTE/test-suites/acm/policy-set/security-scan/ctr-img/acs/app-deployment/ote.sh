@@ -18,15 +18,20 @@ _propagate_junit () {
     if (( postProcessRc == 0 )) && [[ -s "${SHARED_DIR}/${mergedJunitFile}" ]]; then
         return 0
     fi
-    if [[ -s "${ARTIFACT_DIR}/${mergedJunitFile}" ]]; then
-        if (( postProcessRc == 0 )) || [[ ! -f "${junitFile}" ]]; then
-            cp "${ARTIFACT_DIR}/${mergedJunitFile}" "${SHARED_DIR}/" || echo "WARNING: Failed to copy merged JUnit report to SHARED_DIR" >&2
+    if [[ -s "${ARTIFACT_DIR}/${mergedJunitFilePerRun}" ]]; then
+        if (( postProcessRc == 0 )) || [[ ! -f "${junitFile}" ]] || [[ "${ARTIFACT_DIR}/${mergedJunitFilePerRun}" -nt "${junitFile}" ]]; then
+            cp "${ARTIFACT_DIR}/${mergedJunitFilePerRun}" "${SHARED_DIR}/${mergedJunitFile}" || echo "WARNING: Failed to copy merged JUnit report to SHARED_DIR" >&2
+            rm -f "${SHARED_DIR}/${mergedJunitFilePerRun}" || true
             return 0
         fi
     fi
-    if (( postProcessRc != 0 )) && [[ -f "${junitFile}" ]]; then
+    if [[ -f "${junitFile}" ]]; then
         cp "${junitFile}" "${SHARED_DIR}/" || echo "WARNING: Failed to copy JUnit report to SHARED_DIR" >&2
+        rm -f "${SHARED_DIR}/${mergedJunitFile}" || true
+        return 0
     fi
+    rm -f "${SHARED_DIR}/${mergedJunitFile}" || true
+    echo "WARNING: no JUnit report from this invocation to publish to SHARED_DIR" >&2
 }
 
 # Suite naming for the JUnit post-processing library: compose its suite-name
@@ -87,6 +92,7 @@ typeset junitFile="${ARTIFACT_DIR}/junit_interop-acm-security-scan-ctr-img-acs-a
 # Report name the post-processing helper merges into and writes to the
 # SHARED_DIR root; the EXIT-trap fallback copy looks for it there.
 typeset mergedJunitFile='junit--interop-acm-security-scan-ctr-img-acs-app-deployment.xml'
+typeset mergedJunitFilePerRun="${mergedJunitFile%.xml}-${_junitRawSuffix}.xml"
 # Post-processing result for this invocation; _propagate_junit prefers the
 # merged report only when this is zero.
 typeset -i postProcessRc=0
@@ -513,6 +519,7 @@ sys.stdout.write('\n'.join(sorted(digests)))
             done
             if [[ "${deployedImageDigest}" == "${selectedBuildDigest}" ]]; then
                 typeset _retryDeployedImage=''
+                typeset -i _retryDeployedImageRc=0
                 _retryDeployedImage="$(oc get deployment httpd-example -n e2e-opp -o json | python3 -c "
 import json, sys
 try:
@@ -523,12 +530,17 @@ except Exception:
 if not containers:
     sys.exit(1)
 sys.stdout.write((containers[0].get('image') or ''))
-" 2>/dev/null)" || _retryDeployedImage=''
-                if [[ -n "${_retryDeployedImage}" ]]; then
-                    deployedImage="${_retryDeployedImage}"
+" 2>/dev/null)" || _retryDeployedImageRc=$?
+                if [[ -z "${_retryDeployedImage}" ]]; then
+                    case1FailureMsg="Could not read the image reference of deployment e2e-opp/httpd-example after rolling to build ${latestBuildName} digest ${selectedBuildDigest} (oc get deployment exited ${_retryDeployedImageRc})"
+                    printf '%s\n' "ERROR: ${case1FailureMsg}" >&2
+                    return 1
                 fi
-                if ! oc wait --for=condition=Available deployment/httpd-example -n e2e-opp --timeout=60s --request-timeout=30s 1>/dev/null; then
-                    case1FailureMsg="Deployment e2e-opp/httpd-example did not become Available after rolling to build ${latestBuildName} digest ${selectedBuildDigest} within 60s"
+                deployedImage="${_retryDeployedImage}"
+                typeset -i _retryRolloutRc=0
+                oc rollout status deployment/httpd-example -n e2e-opp --timeout=60s 1>/dev/null || _retryRolloutRc=$?
+                if (( _retryRolloutRc != 0 )); then
+                    case1FailureMsg="Deployment e2e-opp/httpd-example did not complete its rollout after rolling to build ${latestBuildName} digest ${selectedBuildDigest} within 60s (oc rollout status exited ${_retryRolloutRc})"
                     printf '%s\n' "ERROR: ${case1FailureMsg}" >&2
                     return 1
                 fi
@@ -961,7 +973,7 @@ fi
 PostProcessJunit () {
     postProcessRc=0
     if type -t ExitTrap--PostProcessPrep 1>/dev/null; then
-        ExitTrap--PostProcessPrep junit--interop-acm-security-scan-ctr-img-acs-app-deployment.xml "${junitFile}"
+        ExitTrap--PostProcessPrep "${mergedJunitFilePerRun}" "${junitFile}"
         postProcessRc=$?
         if (( postProcessRc != 0 )); then
             printf '%s\n' "WARNING: junit post-processing failed (rc=${postProcessRc})" >&2

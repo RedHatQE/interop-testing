@@ -33,6 +33,7 @@ typeset junitFile="${ARTIFACT_DIR}/junit_interop-acm-policy-set-opp-bundle-deplo
 # Report name the post-processing helper merges into and writes to the
 # SHARED_DIR root; the EXIT-trap fallback copy looks for it there.
 typeset mergedJunitFile='junit--interop-acm-policy-set-opp-bundle-deployment.xml'
+typeset mergedJunitFilePerRun="${mergedJunitFile%.xml}-${_junitRawSuffix}.xml"
 typeset -i mergeSucceeded=0
 
 # Suite naming for the JUnit post-processing library: compose its suite-name
@@ -134,15 +135,18 @@ _propagate_junit () {
     if (( mergeSucceeded )) && [[ -s "${SHARED_DIR}/${mergedJunitFile}" ]]; then
         return 0
     fi
-    if [[ -s "${ARTIFACT_DIR}/${mergedJunitFile}" ]] && { (( mergeSucceeded )) || { [[ -e "${junitFile}" ]] && [[ "${ARTIFACT_DIR}/${mergedJunitFile}" -nt "${junitFile}" ]]; }; }; then
-        cp "${ARTIFACT_DIR}/${mergedJunitFile}" "${SHARED_DIR}/" || printf '%s\n' "WARNING: failed to copy ${ARTIFACT_DIR}/${mergedJunitFile} to ${SHARED_DIR}/" >&2
+    if [[ -s "${ARTIFACT_DIR}/${mergedJunitFilePerRun}" ]] && { (( mergeSucceeded )) || [[ ! -e "${junitFile}" ]] || [[ "${ARTIFACT_DIR}/${mergedJunitFilePerRun}" -nt "${junitFile}" ]]; }; then
+        cp "${ARTIFACT_DIR}/${mergedJunitFilePerRun}" "${SHARED_DIR}/${mergedJunitFile}" || printf '%s\n' "WARNING: failed to copy ${ARTIFACT_DIR}/${mergedJunitFilePerRun} to ${SHARED_DIR}/" >&2
+        rm -f "${SHARED_DIR}/${mergedJunitFilePerRun}" || true
         return 0
     fi
     if [[ -e "${junitFile}" ]]; then
         cp "${junitFile}" "${SHARED_DIR}/" || printf '%s\n' "WARNING: failed to copy ${junitFile} to ${SHARED_DIR}/" >&2
+        rm -f "${SHARED_DIR}/${mergedJunitFile}" || true
         return 0
     fi
     printf '%s\n' "WARNING: no report from this invocation could be published to ${SHARED_DIR}/" >&2
+    rm -f "${SHARED_DIR}/${mergedJunitFile}" || true
 }
 
 # Load the ExitTrap library for JUnit XML post-processing.  The vendored,
@@ -177,7 +181,7 @@ fi
 PostProcessJunit () {
     typeset -i postProcessRc=0
     if type -t ExitTrap--PostProcessPrep 1>/dev/null; then
-        ExitTrap--PostProcessPrep "${mergedJunitFile}" "${junitFile}"
+        ExitTrap--PostProcessPrep "${mergedJunitFilePerRun}" "${junitFile}"
         postProcessRc=$?
         if (( postProcessRc != 0 )); then
             echo "WARNING: junit post-processing failed (rc=${postProcessRc})" >&2
@@ -412,12 +416,65 @@ if [[ "${quayFound}" == "false" ]]; then
     RecordResult "quay-registry-available" "passed" "" "$(( $(date +%s) - quayStart ))"
   else
     if [[ "${_quayWaitErr,,}" == *"doesn't have a resource type"* ]]; then
-      printf '%s\n' "Warning: no QuayRegistry found in namespaces: ${quayNamespacesArr[*]} after waiting 2 minutes for its creation in local-quay" >&2
-      if [[ "${quaySearchIncomplete}" == "true" ]]; then
-        RecordResult "quay-registry-available" "failed" "No QuayRegistry found in namespaces: ${quayNamespacesArr[*]} (waited 2 minutes for creation in local-quay) but the search was incomplete due to one or more query failures" "$(( $(date +%s) - quayStart ))"
-        exit 1
+      typeset -i _quayPollDeadline=$(( _quayWaitStart + 120 ))
+      typeset _quayPollJson=""
+      typeset -i _quayPollRc=0
+      typeset -i _quayPollCount=0
+      typeset _quayPollHandled=false
+      while (( $(date +%s) < _quayPollDeadline )); do
+        typeset -i _quayPollNow=0
+        _quayPollNow=$(date +%s)
+        typeset -i _quayPollRemaining=$(( _quayPollDeadline - _quayPollNow ))
+        if (( _quayPollRemaining <= 0 )); then
+          break
+        fi
+        typeset -i _quayPollSleep=15
+        if (( _quayPollSleep > _quayPollRemaining )); then
+          _quayPollSleep=${_quayPollRemaining}
+        fi
+        sleep "${_quayPollSleep}"
+        if (( $(date +%s) >= _quayPollDeadline )); then
+          break
+        fi
+        _quayPollJson="$(oc get quayregistry -n local-quay --request-timeout=60s -o json 2>&1)" || _quayPollRc=$?
+        if (( _quayPollRc != 0 )); then
+          if [[ "${_quayPollJson,,}" == *"doesn't have a resource type"* ]] || [[ "${_quayPollJson,,}" == *"no resources found"* ]]; then
+            _quayPollRc=0
+            continue
+          else
+            printf '%s\n' "Warning: could not query QuayRegistry in namespace local-quay (rc=${_quayPollRc}): ${_quayPollJson}" >&2
+            quaySearchIncomplete=true
+            break
+          fi
+        fi
+        if ! _quayPollCount="$(printf '%s' "${_quayPollJson}" | jq '.items | length')"; then
+          printf '%s\n' "Warning: could not count QuayRegistry objects in namespace local-quay after wait failure" >&2
+          quaySearchIncomplete=true
+          break
+        fi
+        if (( _quayPollCount > 0 )); then
+          if ! oc wait quayregistry --all -n local-quay --for condition=Available=True --timeout=10m; then
+            RecordResult "quay-registry-available" "failed" "QuayRegistry in namespace local-quay did not become Available within 10 minutes" "$(( $(date +%s) - quayStart ))"
+            oc get quayregistry -n local-quay --ignore-not-found -o yaml || true
+            oc describe quayregistry -n local-quay || true
+            exit 1
+          fi
+          RecordResult "quay-registry-available" "passed" "" "$(( $(date +%s) - quayStart ))"
+          _quayPollHandled=true
+          break
+        fi
+        _quayPollRc=0
+      done
+      if [[ "${_quayPollHandled}" == "true" ]]; then
+        : "QuayRegistry appeared during polling and was handled"
       else
-        RecordResult "quay-registry-available" "skipped" "No QuayRegistry found in namespaces: ${quayNamespacesArr[*]} (waited 2 minutes for creation in local-quay)" "$(( $(date +%s) - quayStart ))"
+        printf '%s\n' "Warning: no QuayRegistry found in namespaces: ${quayNamespacesArr[*]} after waiting 2 minutes for its creation in local-quay" >&2
+        if [[ "${quaySearchIncomplete}" == "true" ]]; then
+          RecordResult "quay-registry-available" "failed" "No QuayRegistry found in namespaces: ${quayNamespacesArr[*]} (waited 2 minutes for creation in local-quay) but the search was incomplete due to one or more query failures" "$(( $(date +%s) - quayStart ))"
+          exit 1
+        else
+          RecordResult "quay-registry-available" "skipped" "No QuayRegistry found in namespaces: ${quayNamespacesArr[*]} (waited 2 minutes for creation in local-quay)" "$(( $(date +%s) - quayStart ))"
+        fi
       fi
     else
       if [[ "${_quayWaitErr,,}" != *"timed out"* ]]; then

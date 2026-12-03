@@ -71,6 +71,7 @@ mkdir -p "${ARTIFACT_DIR}"
 # concurrent local runs from sharing the same path.
 typeset junitFile="${ARTIFACT_DIR}/junit_interop-quay-smoke-acs-odf-registry_${_scratchDir##*-}.xml"
 typeset mergedJunitFile='junit--interop-quay-smoke-acs-odf-registry.xml'
+typeset mergedJunitPerRunFile="junit--interop-quay-smoke-acs-odf-registry_${_scratchDir##*-}.xml"
 typeset -i _mergeSucceeded=0
 
 # Suite naming for the JUnit post-processing library: compose its suite-name
@@ -179,20 +180,26 @@ _propagate_junit () {
     # the step still reports.
     [[ -n "${SHARED_DIR:-}" ]] || return 0
     typeset mergedReport='junit--interop-quay-smoke-acs-odf-registry.xml'
+    typeset mergedPerRunReport="junit--interop-quay-smoke-acs-odf-registry_${_scratchDir##*-}.xml"
     # A usable merged report is nonempty: a yq failure after opening its
     # output can leave an empty file beside a valid raw one.
     if (( _mergeSucceeded )) && [[ -s "${SHARED_DIR}/${mergedReport}" ]]; then
         return 0
     fi
-    if [[ -s "${ARTIFACT_DIR:-}/${mergedReport}" ]]; then
-        if (( _mergeSucceeded )) || [[ ! -f "${junitFile}" ]]; then
-            cp "${ARTIFACT_DIR}/${mergedReport}" "${SHARED_DIR}/" || true
+    if [[ -s "${ARTIFACT_DIR:-}/${mergedPerRunReport}" ]]; then
+        if (( _mergeSucceeded )) || [[ ! -f "${junitFile}" ]] || [[ "${ARTIFACT_DIR}/${mergedPerRunReport}" -nt "${junitFile}" ]]; then
+            cp "${ARTIFACT_DIR}/${mergedPerRunReport}" "${SHARED_DIR}/${mergedReport}" || true
+            rm -f "${SHARED_DIR}/${mergedPerRunReport}" || true
             return 0
         fi
     fi
     if [[ -f "${junitFile}" ]]; then
         cp "${junitFile}" "${SHARED_DIR}/" || true
+        rm -f "${SHARED_DIR}/${mergedReport}" || true
+        return 0
     fi
+    rm -f "${SHARED_DIR}/${mergedReport}" || true
+    echo "WARNING: no fresh JUnit report to publish; removed stale merged report from SHARED_DIR if present" >&2
     true
 }
 
@@ -231,7 +238,7 @@ PostProcessJunit () {
     # status is inspected instead.
     typeset -i postProcessRc=0
     if type -t ExitTrap--PostProcessPrep 1>/dev/null; then
-        ExitTrap--PostProcessPrep "${mergedJunitFile}" "${junitFile}"
+        ExitTrap--PostProcessPrep "${mergedJunitPerRunFile}" "${junitFile}"
         postProcessRc=$?
         if (( postProcessRc == 0 )); then
             _mergeSucceeded=1
@@ -1483,9 +1490,6 @@ function RequestAcsScan () {
         echo "WARNING: ACS scan request skipped: no time remains in the polling phase" >&2
         return 1
     fi
-    if (( reqTimeout < 5 )); then
-        reqTimeout=5
-    fi
     if (( reqTimeout > 60 )); then
         reqTimeout=60
     fi
@@ -1629,6 +1633,8 @@ function RunAcsScan () {
     typeset -i acsPollDeadline=$(( $(date +%s) + maxAttempts * retryInterval ))
     typeset -i acsScanRequestedAt=0
     acsScanRequestedAt=$(date +%s)
+    typeset -i acsScanFirstRequestedAt=0
+    acsScanFirstRequestedAt="${acsScanRequestedAt}"
     typeset -i _initialRemaining=$(( acsPollDeadline - $(date +%s) ))
     typeset -i _initialReqTimeout=60
     (( _initialRemaining < _initialReqTimeout )) && _initialReqTimeout="${_initialRemaining}"
@@ -1643,6 +1649,9 @@ function RunAcsScan () {
     fi
     typeset -i answeredAttempts=0
     typeset lastQueryError=''
+    typeset -i staleCount=0
+    typeset lastStaleScanTime=''
+    typeset -i lastStaleRequiredFloor=0
 
     while (( attempts < maxAttempts )); do
         typeset scanResult='' scanErrFile="${_scratchDir}/acs-query.err"
@@ -1667,9 +1676,10 @@ function RunAcsScan () {
         # parseRc starts at 2: a helper that neither succeeds nor reports a
         # status is a failure, not an answered query.
         typeset -i parseRc=2
+        typeset matchedImageId=''
         if (( scanRc == 0 )); then
             parseRc=0
-            printf '%s' "${scanResult}" | PUSHED_IMAGE_DIGEST="${pushedImageDigest}" python3 -c "
+            matchedImageId="$(printf '%s' "${scanResult}" | PUSHED_IMAGE_DIGEST="${pushedImageDigest}" python3 -c "
 import sys, json
 try:
     data = json.load(sys.stdin)
@@ -1678,26 +1688,102 @@ except Exception:
 import os
 digest = os.environ.get('PUSHED_IMAGE_DIGEST', '')
 images = data.get('images') or []
-matched = False
 for img in images:
     if digest and not (img.get('id') == digest or digest in (img.get('name') or '')):
         continue
-    # A completed scan reports the CVE count as a number; a record without
-    # one is a scan that has not finished.
     if isinstance(img.get('cves'), int):
-        matched = True
-        break
-sys.exit(0 if matched else 1)
-" || parseRc=$?
+        print(img.get('id') or '')
+        sys.exit(0)
+sys.exit(1)
+" )" || parseRc=$?
+            if (( parseRc == 0 )) && [[ -z "${matchedImageId}" ]]; then
+                parseRc=2
+            fi
         fi
 
         if (( scanRc == 0 && parseRc == 0 )); then
-            elapsed=$(( $(date +%s) - start ))
-            RecordResult "${testName}" "passed" "" "${elapsed}"
-            return 0
-        fi
-
-        if (( scanRc == 0 && parseRc == 1 )); then
+            typeset -i requiredFloor=$(( acsScanFirstRequestedAt - 5 ))
+            typeset detailResult='' detailErrFile="${_scratchDir}/acs-image-detail.err"
+            typeset -i detailRc=0
+            typeset -i detailRemaining=$(( acsPollDeadline - $(date +%s) ))
+            if (( detailRemaining <= 0 )); then
+                lastQueryError="polling deadline reached before freshness check for ${matchedImageId}"
+                if (( attempts % 8 == 0 )); then
+                    echo "WARNING: ACS polling deadline reached before freshness check for ${matchedImageId}: ${lastQueryError}" >&2
+                fi
+            else
+                typeset -i detailMaxTime=30
+                (( detailRemaining < detailMaxTime )) && detailMaxTime="${detailRemaining}"
+                detailResult="$(
+                    set +x
+                    curl -fsSL "${acsTlsOpts[@]}" --connect-timeout 15 --max-time "${detailMaxTime}" \
+                        --config <(printf 'user = "admin:%s"\n' "$(cat "${acsPassFile}")") \
+                        "https://${acsHost}/v1/images/${matchedImageId}" 2>"${detailErrFile}"
+                )" || detailRc=$?
+                if (( detailRc == 0 )); then
+                    typeset -i freshRc=2
+                    typeset freshScanTime=''
+                    freshScanTime="$(printf '%s' "${detailResult}" | SCAN_FLOOR="${requiredFloor}" python3 -c "
+import json, sys, os, traceback
+from datetime import datetime, timezone
+try:
+    data = json.load(sys.stdin)
+except Exception:
+    traceback.print_exc()
+    sys.exit(2)
+scan = data.get('scan') or {}
+scanTime = scan.get('scanTime') or data.get('scanTime') or ''
+if not scanTime:
+    print('missing scanTime', file=sys.stderr)
+    sys.exit(2)
+ts = scanTime.strip()
+if ts.endswith('Z'):
+    ts = ts[:-1] + '+00:00'
+try:
+    dt = datetime.fromisoformat(ts)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    epoch = int(dt.timestamp())
+except Exception:
+    traceback.print_exc()
+    sys.exit(2)
+floor = int(os.environ.get('SCAN_FLOOR', '0'))
+if epoch >= floor:
+    print(scanTime)
+    sys.exit(0)
+else:
+    print(scanTime)
+    sys.exit(1)
+" 2>"${detailErrFile}")" || freshRc=$?
+                    if (( freshRc == 0 )); then
+                        elapsed=$(( $(date +%s) - start ))
+                        RecordResult "${testName}" "passed" "" "${elapsed}"
+                        return 0
+                    elif (( freshRc == 1 )); then
+                        staleCount=$(( staleCount + 1 ))
+                        lastStaleScanTime="${freshScanTime}"
+                        lastStaleRequiredFloor="${requiredFloor}"
+                        echo "INFO: ACS image ${matchedImageId} scanTime ${freshScanTime} is before required floor ${requiredFloor} (first request ${acsScanFirstRequestedAt} minus 5s tolerance); waiting for fresh scan" >&2
+                    else
+                        lastQueryError="$(cat "${detailErrFile}" 2>/dev/null || true)"
+                        if [[ -z "${lastQueryError}" ]]; then
+                            lastQueryError="freshness check helper exited ${freshRc} without error output"
+                        fi
+                        if (( attempts % 8 == 0 )); then
+                            echo "WARNING: ACS image freshness check failed on attempt ${attempts} of ${maxAttempts}: ${lastQueryError}" >&2
+                        fi
+                    fi
+                else
+                    lastQueryError="$(cat "${detailErrFile}" 2>/dev/null || true)"
+                    if [[ -z "${lastQueryError}" ]]; then
+                        lastQueryError="curl exited ${detailRc} without error output (detail fetch for ${matchedImageId})"
+                    fi
+                    if (( attempts % 8 == 0 )); then
+                        echo "WARNING: ACS image detail query failed on attempt ${attempts} of ${maxAttempts}: ${lastQueryError}" >&2
+                    fi
+                fi
+            fi
+        elif (( scanRc == 0 && parseRc == 1 )); then
             answeredAttempts=$(( answeredAttempts + 1 ))
         else
             lastQueryError=$(cat "${scanErrFile}") || lastQueryError=''
@@ -1716,9 +1802,10 @@ sys.exit(0 if matched else 1)
         if (( attempts % 4 == 3 )); then
             typeset -i _rescanRemaining=$(( acsPollDeadline - $(date +%s) ))
             typeset -i _nextAttempt=$(( attempts + 1 ))
-            if (( _nextAttempt < maxAttempts )) && (( _rescanRemaining > 0 )); then
+            if (( _nextAttempt < maxAttempts )) && (( _rescanRemaining > 10 )); then
                 typeset -i _rescanTimeout=60
-                (( _rescanRemaining < _rescanTimeout )) && _rescanTimeout="${_rescanRemaining}"
+                typeset -i _rescanBudget=$(( _rescanRemaining - 10 ))
+                (( _rescanBudget < _rescanTimeout )) && _rescanTimeout="${_rescanBudget}"
                 RequestAcsScan "${acsHost}" "${scanTarget}" "${_rescanTimeout}" || true
                 acsScanRequestedAt=$(date +%s)
             else
@@ -1750,7 +1837,11 @@ sys.exit(0 if matched else 1)
     done
 
     elapsed=$(( $(date +%s) - start ))
-    if (( answeredAttempts == 0 )); then
+    if (( staleCount > 0 )); then
+        typeset floorIso=''
+        floorIso="$(date -u -d "@${lastStaleRequiredFloor}" +"%Y-%m-%dT%H:%M:%SZ" 2>/dev/null || printf '%s' "${lastStaleRequiredFloor}")"
+        RecordResult "${testName}" "failed" "ACS scan is stale: scanTime ${lastStaleScanTime} is before required floor ${floorIso} (epoch ${lastStaleRequiredFloor}, first request ${acsScanFirstRequestedAt} minus 5s tolerance); no fresh scan appeared within ${waitMinutes} minutes (${staleCount} stale results)" "${elapsed}"
+    elif (( answeredAttempts == 0 )); then
         RecordResult "${testName}" "failed" "ACS never answered the image query within ${waitMinutes} minutes (last error: ${lastQueryError:-unknown}); this is a query failure, not a missing image" "${elapsed}"
     else
         RecordResult "${testName}" "failed" "ACS did not detect pushed image within ${waitMinutes} minutes (${answeredAttempts} answered queries)" "${elapsed}"
