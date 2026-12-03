@@ -1646,14 +1646,21 @@ function RunAcsScan () {
     typeset -i acsScanRequestOk=0
     # The freshness floor is the FIRST SUCCESSFUL request time, not the first
     # attempt: a record refreshed by another trigger between a failed
-    # request and a later successful one must not pass the floor.
-    typeset -i acsScanFirstSuccessAt=0
+    # request and a later successful one must not pass the floor. The floor
+    # base is the SEND time of the first successful request: the scan a
+    # request triggers is stamped at or after ACS receives it, so a
+    # response-time base would falsely reject the scan the request itself
+    # produced, while a send-time base with a small skew tolerance rejects
+    # everything refreshed before the request was sent.
+    typeset -i acsScanFirstSuccessSentAt=0
     typeset -i _initialRemaining=$(( acsPollDeadline - $(date +%s) ))
     typeset -i _initialReqTimeout=60
     (( _initialRemaining < _initialReqTimeout )) && _initialReqTimeout="${_initialRemaining}"
+    typeset -i _initialSentAt=0
+    _initialSentAt=$(date +%s)
     if RequestAcsScan "${acsHost}" "${scanTarget}" "${_initialReqTimeout}"; then
         acsScanRequestOk=1
-        acsScanFirstSuccessAt=$(date +%s)
+        acsScanFirstSuccessSentAt="${_initialSentAt}"
     else
         typeset -i _postReqRemaining=$(( acsPollDeadline - $(date +%s) ))
         if (( _postReqRemaining <= 0 )) || (( attempts >= maxAttempts )); then
@@ -1718,7 +1725,7 @@ sys.exit(1)
         fi
 
         if (( scanRc == 0 && parseRc == 0 )); then
-            typeset -i requiredFloor=$(( acsScanFirstSuccessAt - 5 ))
+            typeset -i requiredFloor=$(( acsScanFirstSuccessSentAt - 2 ))
             typeset detailResult='' detailErrFile="${_scratchDir}/acs-image-detail.err"
             typeset -i detailRc=0
             typeset -i detailRemaining=$(( acsPollDeadline - $(date +%s) ))
@@ -1782,7 +1789,7 @@ else:
                         staleCount=$(( staleCount + 1 ))
                         lastStaleScanTime="${freshScanTime}"
                         lastStaleRequiredFloor="${requiredFloor}"
-                        echo "INFO: ACS image ${matchedImageId} scanTime ${freshScanTime} is before required floor ${requiredFloor} (first successful request ${acsScanFirstSuccessAt} minus 5s tolerance); waiting for fresh scan" >&2
+                        echo "INFO: ACS image ${matchedImageId} scanTime ${freshScanTime} is before required floor ${requiredFloor} (first successful request sent ${acsScanFirstSuccessSentAt} minus 2s tolerance); waiting for fresh scan" >&2
                     else
                         lastQueryError="$(cat "${detailErrFile}" 2>/dev/null || true)"
                         if [[ -z "${lastQueryError}" ]]; then
@@ -1825,10 +1832,12 @@ else:
                 typeset -i _rescanTimeout=60
                 typeset -i _rescanBudget=$(( _rescanRemaining - 10 ))
                 (( _rescanBudget < _rescanTimeout )) && _rescanTimeout="${_rescanBudget}"
+                typeset -i _rescanSentAt=0
+                _rescanSentAt=$(date +%s)
                 if RequestAcsScan "${acsHost}" "${scanTarget}" "${_rescanTimeout}"; then
                     acsScanRequestOk=1
-                    if (( acsScanFirstSuccessAt == 0 )); then
-                        acsScanFirstSuccessAt=$(date +%s)
+                    if (( acsScanFirstSuccessSentAt == 0 )); then
+                        acsScanFirstSuccessSentAt="${_rescanSentAt}"
                     fi
                 fi
                 acsScanRequestedAt=$(date +%s)
