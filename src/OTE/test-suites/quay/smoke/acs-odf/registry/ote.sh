@@ -1439,7 +1439,10 @@ payload = {
         'password': os.environ['QUAY_REG_PASSWORD'],
         'insecure': False
     },
-    'skipTestIntegration': True
+    # False: the integration test runs, so a scan request that succeeds
+    # proves the TLS-verified path to Quay works; a broken trust
+    # configuration fails the request instead of producing results.
+    'skipTestIntegration': False
 }
 print(json.dumps(payload))
 ")
