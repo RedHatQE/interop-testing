@@ -433,9 +433,10 @@ if [[ "${quayFound}" == "false" ]]; then
           _quayPollSleep=${_quayPollRemaining}
         fi
         sleep "${_quayPollSleep}"
-        if (( $(date +%s) >= _quayPollDeadline )); then
-          break
-        fi
+        # Query after every sleep, including the last one: a registry that
+        # appears after the final poll but before the deadline must still be
+        # checked before absence is recorded (the loop-top check ends the
+        # polling after this query).
         _quayPollJson="$(oc get quayregistry -n local-quay --request-timeout=60s -o json 2>&1)" || _quayPollRc=$?
         if (( _quayPollRc != 0 )); then
           if [[ "${_quayPollJson,,}" == *"doesn't have a resource type"* ]] || [[ "${_quayPollJson,,}" == *"no resources found"* ]]; then

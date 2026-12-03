@@ -479,8 +479,11 @@ sys.stdout.write('\n'.join(sorted(digests)))
                 fi
                 typeset -i _buildToDeployRequestTimeout=60
                 (( _buildToDeployRequestTimeout > _buildToDeployRemaining )) && _buildToDeployRequestTimeout="${_buildToDeployRemaining}"
-                typeset retryDigestList=""
-                retryDigestList="$(oc get pods -n e2e-opp -l "${podSelector}" --request-timeout="${_buildToDeployRequestTimeout}s" -o json | python3 -c "
+                typeset retryOut=""
+                typeset retryImageRef=""
+                # The digest and the image reference come from this one pods
+                # snapshot, so the pair cannot mix two deployment revisions.
+                retryOut="$(oc get pods -n e2e-opp -l "${podSelector}" --request-timeout="${_buildToDeployRequestTimeout}s" -o json | python3 -c "
 import json, re, sys
 application = sys.argv[1] if len(sys.argv) > 1 else ''
 try:
@@ -488,6 +491,7 @@ try:
 except Exception:
     sys.exit(1)
 digests = set()
+images = set()
 for pod in items:
     if (pod.get('metadata') or {}).get('deletionTimestamp'):
         continue
@@ -500,8 +504,14 @@ for pod in items:
         match = re.search(r'sha256:[0-9a-f]{64}', containerStatus.get('imageID') or '')
         if match:
             digests.add(match.group(0))
+            images.add(containerStatus.get('image') or '')
+image = next(iter(images)) if len(images) == 1 else ''
 sys.stdout.write('\n'.join(sorted(digests)))
-" "${appContainer}")" || retryDigestList=""
+sys.stdout.write('\n@@REF@@\n')
+sys.stdout.write(image)
+" "${appContainer}")" || retryOut=""
+                retryDigestList="$(printf '%s\n' "${retryOut%%@@REF@@*}" | sed '/^$/d')"
+                retryImageRef="$(printf '%s\n' "${retryOut##*@@REF@@}" | sed '/^$/d')"
                 if (( $(date +%s) >= buildToDeployDeadline )); then
                     break
                 fi
@@ -518,25 +528,12 @@ sys.stdout.write('\n'.join(sorted(digests)))
                 fi
             done
             if [[ "${deployedImageDigest}" == "${selectedBuildDigest}" ]]; then
-                typeset _retryDeployedImage=''
-                typeset -i _retryDeployedImageRc=0
-                _retryDeployedImage="$(oc get deployment httpd-example -n e2e-opp -o json | python3 -c "
-import json, sys
-try:
-    spec = json.load(sys.stdin).get('spec') or {}
-    containers = ((spec.get('template') or {}).get('spec') or {}).get('containers') or []
-except Exception:
-    sys.exit(1)
-if not containers:
-    sys.exit(1)
-sys.stdout.write((containers[0].get('image') or ''))
-" 2>/dev/null)" || _retryDeployedImageRc=$?
-                if [[ -z "${_retryDeployedImage}" ]]; then
-                    case1FailureMsg="Could not read the image reference of deployment e2e-opp/httpd-example after rolling to build ${latestBuildName} digest ${selectedBuildDigest} (oc get deployment exited ${_retryDeployedImageRc})"
+                if [[ -z "${retryImageRef}" ]]; then
+                    case1FailureMsg="Could not read a consistent image reference for the pods running build ${latestBuildName} digest ${selectedBuildDigest}"
                     printf '%s\n' "ERROR: ${case1FailureMsg}" >&2
                     return 1
                 fi
-                deployedImage="${_retryDeployedImage}"
+                deployedImage="${retryImageRef}"
                 typeset -i _retryRolloutRc=0
                 oc rollout status deployment/httpd-example -n e2e-opp --timeout=60s 1>/dev/null || _retryRolloutRc=$?
                 if (( _retryRolloutRc != 0 )); then
