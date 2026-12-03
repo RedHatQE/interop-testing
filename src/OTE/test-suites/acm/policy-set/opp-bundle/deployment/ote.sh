@@ -27,7 +27,9 @@ mkdir -p "${ARTIFACT_DIR}"
 # Raw suite name and file name carry the step identity; ExitTrap
 # post-processing renames the suite and merges this file into
 # junit--interop-acm-policy-set-opp-bundle-deployment.xml.
-typeset junitFile="${ARTIFACT_DIR}/junit_interop-acm-policy-set-opp-bundle-deployment.xml"
+typeset _junitRawSuffix=''
+_junitRawSuffix="$(basename "$(mktemp -u /tmp/junit-opp-bundle-deployment.XXXXXX)")"
+typeset junitFile="${ARTIFACT_DIR}/junit_interop-acm-policy-set-opp-bundle-deployment-${_junitRawSuffix}.xml"
 # Report name the post-processing helper merges into and writes to the
 # SHARED_DIR root; the EXIT-trap fallback copy looks for it there.
 typeset mergedJunitFile='junit--interop-acm-policy-set-opp-bundle-deployment.xml'
@@ -411,7 +413,12 @@ if [[ "${quayFound}" == "false" ]]; then
   else
     if [[ "${_quayWaitErr,,}" == *"doesn't have a resource type"* ]]; then
       printf '%s\n' "Warning: no QuayRegistry found in namespaces: ${quayNamespacesArr[*]} after waiting 2 minutes for its creation in local-quay" >&2
-      RecordResult "quay-registry-available" "skipped" "No QuayRegistry found in namespaces: ${quayNamespacesArr[*]} (waited 2 minutes for creation in local-quay)" "$(( $(date +%s) - quayStart ))"
+      if [[ "${quaySearchIncomplete}" == "true" ]]; then
+        RecordResult "quay-registry-available" "failed" "No QuayRegistry found in namespaces: ${quayNamespacesArr[*]} (waited 2 minutes for creation in local-quay) but the search was incomplete due to one or more query failures" "$(( $(date +%s) - quayStart ))"
+        exit 1
+      else
+        RecordResult "quay-registry-available" "skipped" "No QuayRegistry found in namespaces: ${quayNamespacesArr[*]} (waited 2 minutes for creation in local-quay)" "$(( $(date +%s) - quayStart ))"
+      fi
     else
       if [[ "${_quayWaitErr,,}" != *"timed out"* ]]; then
         printf '%s\n' "Warning: could not wait for QuayRegistry creation in namespace local-quay (rc=${_quayWaitRc}): ${_quayWaitErr}" >&2

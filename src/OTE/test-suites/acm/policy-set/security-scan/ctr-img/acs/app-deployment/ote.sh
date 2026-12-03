@@ -15,7 +15,7 @@ umask 077
 # shellcheck disable=SC2317
 _propagate_junit () {
     [[ -n "${SHARED_DIR:-}" ]] || return 0
-    if [[ -s "${SHARED_DIR}/${mergedJunitFile}" ]]; then
+    if (( postProcessRc == 0 )) && [[ -s "${SHARED_DIR}/${mergedJunitFile}" ]]; then
         return 0
     fi
     if [[ -s "${ARTIFACT_DIR}/${mergedJunitFile}" ]]; then
@@ -81,7 +81,9 @@ mkdir -p "${ARTIFACT_DIR}"
 # Raw suite name and file name carry the step identity; ExitTrap
 # post-processing renames the suite and merges this file into
 # junit--interop-acm-security-scan-ctr-img-acs-app-deployment.xml.
-typeset junitFile="${ARTIFACT_DIR}/junit_interop-acm-security-scan-ctr-img-acs-app-deployment.xml"
+typeset _junitRawSuffix=''
+_junitRawSuffix="$(basename "$(mktemp -u /tmp/junit-acs-app-deployment.XXXXXX)")"
+typeset junitFile="${ARTIFACT_DIR}/junit_interop-acm-security-scan-ctr-img-acs-app-deployment-${_junitRawSuffix}.xml"
 # Report name the post-processing helper merges into and writes to the
 # SHARED_DIR root; the EXIT-trap fallback copy looks for it there.
 typeset mergedJunitFile='junit--interop-acm-security-scan-ctr-img-acs-app-deployment.xml'
@@ -458,9 +460,21 @@ sys.stdout.write('\n'.join(sorted(digests)))
             typeset -i buildToDeployWaitSeconds=120
             typeset -i buildToDeployDeadline=$(( $(date +%s) + buildToDeployWaitSeconds ))
             while (( $(date +%s) < buildToDeployDeadline )); do
-                sleep 5
+                typeset -i _buildToDeployRemaining=$(( buildToDeployDeadline - $(date +%s) ))
+                if (( _buildToDeployRemaining <= 0 )); then
+                    break
+                fi
+                typeset -i _buildToDeploySleep=5
+                (( _buildToDeploySleep > _buildToDeployRemaining )) && _buildToDeploySleep="${_buildToDeployRemaining}"
+                sleep "${_buildToDeploySleep}"
+                _buildToDeployRemaining=$(( buildToDeployDeadline - $(date +%s) ))
+                if (( _buildToDeployRemaining <= 0 )); then
+                    break
+                fi
+                typeset -i _buildToDeployRequestTimeout=60
+                (( _buildToDeployRequestTimeout > _buildToDeployRemaining )) && _buildToDeployRequestTimeout="${_buildToDeployRemaining}"
                 typeset retryDigestList=""
-                retryDigestList="$(oc get pods -n e2e-opp -l "${podSelector}" -o json | python3 -c "
+                retryDigestList="$(oc get pods -n e2e-opp -l "${podSelector}" --request-timeout="${_buildToDeployRequestTimeout}s" -o json | python3 -c "
 import json, re, sys
 application = sys.argv[1] if len(sys.argv) > 1 else ''
 try:
@@ -482,15 +496,43 @@ for pod in items:
             digests.add(match.group(0))
 sys.stdout.write('\n'.join(sorted(digests)))
 " "${appContainer}")" || retryDigestList=""
+                if (( $(date +%s) >= buildToDeployDeadline )); then
+                    break
+                fi
                 typeset -i retryDigestCount=0
                 retryDigestCount=$(printf '%s\n' "${retryDigestList}" | sed '/^$/d' | wc -l)
                 if (( retryDigestCount == 1 )); then
+                    if (( $(date +%s) >= buildToDeployDeadline )); then
+                        break
+                    fi
                     deployedImageDigest="${retryDigestList}"
                     if [[ "${deployedImageDigest}" == "${selectedBuildDigest}" ]]; then
                         break
                     fi
                 fi
             done
+            if [[ "${deployedImageDigest}" == "${selectedBuildDigest}" ]]; then
+                typeset _retryDeployedImage=''
+                _retryDeployedImage="$(oc get deployment httpd-example -n e2e-opp -o json | python3 -c "
+import json, sys
+try:
+    spec = json.load(sys.stdin).get('spec') or {}
+    containers = ((spec.get('template') or {}).get('spec') or {}).get('containers') or []
+except Exception:
+    sys.exit(1)
+if not containers:
+    sys.exit(1)
+sys.stdout.write((containers[0].get('image') or ''))
+" 2>/dev/null)" || _retryDeployedImage=''
+                if [[ -n "${_retryDeployedImage}" ]]; then
+                    deployedImage="${_retryDeployedImage}"
+                fi
+                if ! oc wait --for=condition=Available deployment/httpd-example -n e2e-opp --timeout=60s --request-timeout=30s 1>/dev/null; then
+                    case1FailureMsg="Deployment e2e-opp/httpd-example did not become Available after rolling to build ${latestBuildName} digest ${selectedBuildDigest} within 60s"
+                    printf '%s\n' "ERROR: ${case1FailureMsg}" >&2
+                    return 1
+                fi
+            fi
             if [[ "${deployedImageDigest}" != "${selectedBuildDigest}" ]]; then
                 case1FailureMsg="Deployment e2e-opp/httpd-example still runs digest ${deployedImageDigest} but selected build ${latestBuildName} output digest is ${selectedBuildDigest}; the deployment did not roll to the selected build within ${buildToDeployWaitSeconds}s"
                 printf '%s\n' "ERROR: ${case1FailureMsg}" >&2

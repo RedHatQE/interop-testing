@@ -15,14 +15,30 @@ typeset resourceName="${5:-}"
 typeset values=""
 if [[ -n "${resourceName}" ]]; then
     typeset singleValue=""
-    if ! singleValue="$(oc get "${resourceType}" "${resourceName}" -n "${namespace}" -o jsonpath="${fieldPath}" 2>&1)"; then
-        echo "FAIL: ${resourceType} ${resourceName} not found in namespace ${namespace}: ${singleValue}" >&2
+    typeset ocStderrFile=""
+    ocStderrFile="$(mktemp)" || exit 1
+    typeset ocStderr=""
+    if ! singleValue="$(oc get "${resourceType}" "${resourceName}" -n "${namespace}" -o jsonpath="${fieldPath}" 2>"${ocStderrFile}")"; then
+        ocStderr="$(cat "${ocStderrFile}" 2>/dev/null || true)"
+        rm -f "${ocStderrFile}"
+        if [[ -n "${ocStderr}" ]]; then
+            echo "FAIL: ${resourceType} ${resourceName} not found in namespace ${namespace}: ${singleValue}; stderr: ${ocStderr}" >&2
+        else
+            echo "FAIL: ${resourceType} ${resourceName} not found in namespace ${namespace}: ${singleValue}" >&2
+        fi
         exit 1
     fi
     if [[ "${singleValue}" != "${expected}" ]]; then
-        echo "FAIL: ${resourceType} ${resourceName} ${fieldPath} is not ${expected} (observed: ${singleValue})" >&2
+        ocStderr="$(cat "${ocStderrFile}" 2>/dev/null || true)"
+        rm -f "${ocStderrFile}"
+        if [[ -n "${ocStderr}" ]]; then
+            echo "FAIL: ${resourceType} ${resourceName} ${fieldPath} is not ${expected} (observed: ${singleValue}); stderr: ${ocStderr}" >&2
+        else
+            echo "FAIL: ${resourceType} ${resourceName} ${fieldPath} is not ${expected} (observed: ${singleValue})" >&2
+        fi
         exit 1
     fi
+    rm -f "${ocStderrFile}"
     : "PASS: ${resourceType} ${resourceName} ${fieldPath} is ${expected}"
     exit 0
 fi

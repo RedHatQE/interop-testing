@@ -34,7 +34,7 @@ The vendored files carry these local modifications, and no others:
 - `ExitTrap--PostProcessPrep.sh` accepts optional explicit JUnit input paths
   after the merged filename; when given, it uses exactly those files and
   skips the `ARTIFACT_DIR` scan, and it validates that each explicit input
-  exists and is readable, warning and returning failure otherwise.
+  exists and is readable, warning and returning failure otherwise, and the merge writes to a temporary file in `ARTIFACT_DIR` and moves it to the destination only after success, rejecting an explicit input whose canonical path equals the destination.
 
 `EnsureReqs.sh` installs missing tools from upstream release pages when they
 are not on `PATH`.  The scenario scripts only ever request `yq`, and the

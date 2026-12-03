@@ -55,11 +55,21 @@ function ExitTrap--PostProcessPrep () {(
     # shellcheck source=./EnsureReqs.sh
     source "$(dirname "${BASH_SOURCE[0]}")/EnsureReqs.sh"; EnsureReqs yq
 
+    typeset destPath="${ARTIFACT_DIR}/${mergedFN}"
+    typeset destCanonical=""
+    destCanonical="$(readlink -f "${destPath}" 2>/dev/null || realpath -m "${destPath}" 2>/dev/null || printf '%s' "${destPath}")"
+
     if (( $# )); then
         typeset explicitFile=''
         for explicitFile in "$@"; do
             if [[ ! -r "${explicitFile}" ]]; then
                 echo "WARNING: explicit JUnit input not found or not readable: ${explicitFile}" >&2
+                return 1
+            fi
+            typeset explicitCanonical=""
+            explicitCanonical="$(readlink -f "${explicitFile}" 2>/dev/null || realpath -m "${explicitFile}" 2>/dev/null || printf '%s' "${explicitFile}")"
+            if [[ "${explicitCanonical}" == "${destCanonical}" ]]; then
+                echo "WARNING: explicit JUnit input equals output destination: ${explicitFile}" >&2
                 return 1
             fi
             xmlFiles+=("${explicitFile}")
@@ -80,7 +90,9 @@ function ExitTrap--PostProcessPrep () {(
     }
 
     # Collect all jUnit XMLs, set TS Name if applicable, and merge them to one.
-    yq eval-all -px -ox -I2 '
+    typeset tmpFile=""
+    tmpFile="$(mktemp "${ARTIFACT_DIR}/.${mergedFN}.tmp.XXXXXX")" || return 1
+    if ! yq eval-all -px -ox -I2 '
         [.] | {
             "+p_xml": "version=\"1.0\" encoding=\"UTF-8\"",
             "testsuites": {"testsuite": [
@@ -106,7 +118,11 @@ function ExitTrap--PostProcessPrep () {(
                 ."+@errors" = ([$tc[] | select(.error)] | length | tostring)
             ]}
         }
-    ' "${xmlFiles[@]}" 1> "${ARTIFACT_DIR}/${mergedFN}"
+    ' "${xmlFiles[@]}" 1> "${tmpFile}"; then
+        rm -f "${tmpFile}"
+        return 1
+    fi
+    mv -f "${tmpFile}" "${destPath}"
 
     # Archive the original jUnit XMLs (best effort: LOCAL MODIFICATION, see
     # vendor/README.md).  The SHARED_DIR copy below is what the next CI step

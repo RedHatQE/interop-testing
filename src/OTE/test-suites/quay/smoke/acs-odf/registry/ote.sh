@@ -67,7 +67,9 @@ mkdir -p "${ARTIFACT_DIR}"
 # Raw suite name and file name carry the step identity; ExitTrap
 # post-processing renames the suite with the template composed below and
 # merges this file into junit--interop-quay-smoke-acs-odf-registry.xml.
-typeset junitFile="${ARTIFACT_DIR}/junit_interop-quay-smoke-acs-odf-registry.xml"
+# The raw file name includes the scratch directory suffix to keep
+# concurrent local runs from sharing the same path.
+typeset junitFile="${ARTIFACT_DIR}/junit_interop-quay-smoke-acs-odf-registry_${_scratchDir##*-}.xml"
 typeset mergedJunitFile='junit--interop-quay-smoke-acs-odf-registry.xml'
 typeset -i _mergeSucceeded=0
 
@@ -179,7 +181,7 @@ _propagate_junit () {
     typeset mergedReport='junit--interop-quay-smoke-acs-odf-registry.xml'
     # A usable merged report is nonempty: a yq failure after opening its
     # output can leave an empty file beside a valid raw one.
-    if [[ -s "${SHARED_DIR}/${mergedReport}" ]]; then
+    if (( _mergeSucceeded )) && [[ -s "${SHARED_DIR}/${mergedReport}" ]]; then
         return 0
     fi
     if [[ -s "${ARTIFACT_DIR:-}/${mergedReport}" ]]; then
@@ -373,16 +375,21 @@ print(json.dumps({
                 _createErr="$(cat "${_createErrFile}" 2>/dev/null || true)"
                 rm -f "${_createErrFile}"
                 if grep -qi "AlreadyExists" <<< "${_createErr}" || grep -qi "already exists" <<< "${_createErr}"; then
+                    QUAY_TOKEN="$(oc get secret quayadmin -n "${QUAY_NS}" -o jsonpath='{.data.token}' 2>/dev/null | base64 -d 2>/dev/null)" || QUAY_TOKEN=""
                     QUAY_PASSWORD="$(oc get secret quayadmin -n "${QUAY_NS}" -o jsonpath='{.data.password}' 2>/dev/null | base64 -d 2>/dev/null)" || QUAY_PASSWORD=""
                     QUAY_USER="quayadmin"
-                    if [[ -z "${QUAY_PASSWORD}" ]]; then
+                    if [[ -n "${QUAY_TOKEN}" ]]; then
+                        authOk=true
+                        echo "INFO: Quay credentials obtained from quayadmin secret" >&2
+                    elif [[ -n "${QUAY_PASSWORD}" ]]; then
+                        initPassword="${QUAY_PASSWORD}"
+                        echo "INFO: concurrent credential reservation detected; using the existing reservation" >&2
+                    else
                         echo "ERROR: concurrent credential reservation found but the persisted password could not be read" >&2
                         export QUAY_USER QUAY_PASSWORD QUAY_TOKEN
                         "${xtraceOn}" && set -x
                         return 1
                     fi
-                    initPassword="${QUAY_PASSWORD}"
-                    echo "INFO: concurrent credential reservation detected; using the existing reservation" >&2
                 else
                     echo "ERROR: could not persist the Quay admin credential Secret; initialization aborted so the instance remains recoverable" >&2
                     export QUAY_USER QUAY_PASSWORD QUAY_TOKEN
@@ -406,6 +413,7 @@ print(json.dumps({
             QUAY_USER="quayadmin"
             echo "INFO: found pending Quay credential without token; resuming initialization" >&2
         fi
+        if [[ "${authOk}" == false ]]; then
         typeset initResult=''
         typeset initHttp='000'
         typeset -i initRc=0
@@ -498,6 +506,7 @@ print(json.dumps({
                 fi
             fi
         fi
+        fi
     fi
 
     export QUAY_USER QUAY_PASSWORD QUAY_TOKEN
@@ -564,15 +573,24 @@ for r in items:
     # candidate verifies the endpoint, not that it is authorized for this
     # registry.  Each candidate is proved against the endpoint below, so
     # widening the sources cannot admit an anchor that does not fit.
-    typeset quayConfigSecret=''
-    quayConfigSecret="$(oc get quayregistry "${QUAY_REGISTRY}" -n "${QUAY_NS}" \
-        -o jsonpath='{.spec.configBundleSecret}')" || quayConfigSecret=''
-    if [[ -z "${quayConfigSecret}" ]]; then
-        quayConfigSecret="$(oc get quayregistry "${QUAY_REGISTRY}" -n "${QUAY_NS}" \
-            -o jsonpath='{.spec.configSecret}')" || quayConfigSecret=''
-    fi
-    typeset quayOwnerUid=''
-    quayOwnerUid="$(oc get quayregistry "${QUAY_REGISTRY}" -n "${QUAY_NS}" -o jsonpath='{.metadata.uid}')" || quayOwnerUid=''
+    typeset quayRegistryJson=''
+    quayRegistryJson="$(oc get quayregistry "${QUAY_REGISTRY}" -n "${QUAY_NS}" -o json 2>&1)" || quayRegistryJson=''
+    typeset quayConfigSecret='' quayOwnerUid=''
+    typeset _quayRegistryFields=''
+    _quayRegistryFields="$(printf '%s' "${quayRegistryJson}" | python3 -c "
+import json, sys
+try:
+    data = json.load(sys.stdin)
+except Exception:
+    sys.exit(1)
+spec = data.get('spec') or {}
+config = spec.get('configBundleSecret') or spec.get('configSecret') or ''
+uid = (data.get('metadata') or {}).get('uid') or ''
+print(config)
+print(uid)
+" 2>&1)" || _quayRegistryFields=''
+    quayConfigSecret="$(printf '%s' "${_quayRegistryFields}" | sed -n '1p')"
+    quayOwnerUid="$(printf '%s' "${_quayRegistryFields}" | sed -n '2p')"
     if [[ -z "${quayOwnerUid}" ]]; then
         echo "ERROR: could not read uid for QuayRegistry ${QUAY_REGISTRY} in namespace ${QUAY_NS}; refusing to resolve Quay TLS trust without owner identity" >&2
         return 1
@@ -1720,6 +1738,13 @@ sys.exit(0 if matched else 1)
             : "ACS polling phase deadline reached"
             break
         fi
+        typeset -i _queryReserve=10
+        typeset -i _maxSleepWithReserve=$(( sleepRemaining - _queryReserve ))
+        if (( _maxSleepWithReserve <= 0 )); then
+            : "ACS polling phase has no time for a sleep that preserves a query window; proceeding to the next query"
+            continue
+        fi
+        (( sleepRemaining > _maxSleepWithReserve )) && sleepRemaining="${_maxSleepWithReserve}"
         (( sleepRemaining > retryInterval )) && sleepRemaining="${retryInterval}"
         sleep "${sleepRemaining}"
     done

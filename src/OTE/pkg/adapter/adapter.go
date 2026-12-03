@@ -409,10 +409,17 @@ func runScenario(ctx context.Context, sc ScenarioSpec) *et.ExtensionTestResult {
 	case err := <-done:
 		if runCtx.Err() != nil {
 			// The context expired and cmd.Cancel delivered SIGTERM to the
-			// process group; the group leader has exited. A descendant can
-			// still be running its TERM cleanup, so the remaining members
-			// get whatever remains of gracefulKillDelay measured from the
-			// group TERM before they are reaped.
+			// process group; the group leader has exited. The os/exec watcher
+			// can return before it calls Cancel, so deliver the group SIGTERM
+			// here as well: it is idempotent, and it stamps the TERM time so
+			// the grace below measures the full gracefulKillDelay window. A
+			// descendant can still be running its TERM cleanup, so the
+			// remaining members get whatever remains of gracefulKillDelay
+			// measured from the group TERM before they are reaped.
+			if cmd.Process != nil {
+				recordGroupTerm()
+				_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
+			}
 			reapGroupAfterGrace(cmd, groupTermDeadline())
 			return result(sc, start, time.Now(), et.ResultFailed,
 				buf.String(), "timeout or context cancelled")
