@@ -188,9 +188,14 @@ _propagate_junit () {
     # always replace whatever a previous run left there.
     if [[ -s "${ARTIFACT_DIR:-}/${mergedPerRunReport}" ]]; then
         if (( _mergeSucceeded )) || [[ ! -f "${junitFile}" ]] || [[ "${ARTIFACT_DIR}/${mergedPerRunReport}" -nt "${junitFile}" ]]; then
-            cp "${ARTIFACT_DIR}/${mergedPerRunReport}" "${SHARED_DIR}/${mergedReport}" || true
-            rm -f "${SHARED_DIR}/${mergedPerRunReport}" || true
-            return 0
+            if cp "${ARTIFACT_DIR}/${mergedPerRunReport}" "${SHARED_DIR}/${mergedReport}"; then
+                rm -f "${SHARED_DIR}/${mergedPerRunReport}" || true
+                return 0
+            fi
+            # The stable copy failed: keep the per-run report in SHARED_DIR so
+            # this run's result survives beside any stale stable report.
+            echo "WARNING: failed to copy the merged JUnit report to SHARED_DIR; keeping the per-run report" >&2
+        fi
         fi
     fi
     if [[ -f "${junitFile}" ]]; then
@@ -1640,11 +1645,16 @@ function RunAcsScan () {
     # a fresh timestamp alone could come from a scan another trigger
     # produced.
     typeset -i acsScanRequestOk=0
+    # The freshness floor is the FIRST SUCCESSFUL request time, not the first
+    # attempt: a record refreshed by another trigger between a failed
+    # request and a later successful one must not pass the floor.
+    typeset -i acsScanFirstSuccessAt=0
     typeset -i _initialRemaining=$(( acsPollDeadline - $(date +%s) ))
     typeset -i _initialReqTimeout=60
     (( _initialRemaining < _initialReqTimeout )) && _initialReqTimeout="${_initialRemaining}"
     if RequestAcsScan "${acsHost}" "${scanTarget}" "${_initialReqTimeout}"; then
         acsScanRequestOk=1
+        acsScanFirstSuccessAt=$(date +%s)
     else
         typeset -i _postReqRemaining=$(( acsPollDeadline - $(date +%s) ))
         if (( _postReqRemaining <= 0 )) || (( attempts >= maxAttempts )); then
@@ -1709,7 +1719,7 @@ sys.exit(1)
         fi
 
         if (( scanRc == 0 && parseRc == 0 )); then
-            typeset -i requiredFloor=$(( acsScanFirstRequestedAt - 5 ))
+            typeset -i requiredFloor=$(( acsScanFirstSuccessAt - 5 ))
             typeset detailResult='' detailErrFile="${_scratchDir}/acs-image-detail.err"
             typeset -i detailRc=0
             typeset -i detailRemaining=$(( acsPollDeadline - $(date +%s) ))
@@ -1773,7 +1783,7 @@ else:
                         staleCount=$(( staleCount + 1 ))
                         lastStaleScanTime="${freshScanTime}"
                         lastStaleRequiredFloor="${requiredFloor}"
-                        echo "INFO: ACS image ${matchedImageId} scanTime ${freshScanTime} is before required floor ${requiredFloor} (first request ${acsScanFirstRequestedAt} minus 5s tolerance); waiting for fresh scan" >&2
+                        echo "INFO: ACS image ${matchedImageId} scanTime ${freshScanTime} is before required floor ${requiredFloor} (first successful request ${acsScanFirstSuccessAt} minus 5s tolerance); waiting for fresh scan" >&2
                     else
                         lastQueryError="$(cat "${detailErrFile}" 2>/dev/null || true)"
                         if [[ -z "${lastQueryError}" ]]; then
@@ -1818,6 +1828,9 @@ else:
                 (( _rescanBudget < _rescanTimeout )) && _rescanTimeout="${_rescanBudget}"
                 if RequestAcsScan "${acsHost}" "${scanTarget}" "${_rescanTimeout}"; then
                     acsScanRequestOk=1
+                    if (( acsScanFirstSuccessAt == 0 )); then
+                        acsScanFirstSuccessAt=$(date +%s)
+                    fi
                 fi
                 acsScanRequestedAt=$(date +%s)
             elif (( _nextAttempt < maxAttempts )); then
@@ -1856,7 +1869,7 @@ else:
     elif (( staleCount > 0 )); then
         typeset floorIso=''
         floorIso="$(date -u -d "@${lastStaleRequiredFloor}" +"%Y-%m-%dT%H:%M:%SZ" 2>/dev/null || printf '%s' "${lastStaleRequiredFloor}")"
-        RecordResult "${testName}" "failed" "ACS scan is stale: scanTime ${lastStaleScanTime} is before required floor ${floorIso} (epoch ${lastStaleRequiredFloor}, first request ${acsScanFirstRequestedAt} minus 5s tolerance); no fresh scan appeared within ${waitMinutes} minutes (${staleCount} stale results)" "${elapsed}"
+        RecordResult "${testName}" "failed" "ACS scan is stale: scanTime ${lastStaleScanTime} is before required floor ${floorIso} (epoch ${lastStaleRequiredFloor}, first successful request ${acsScanFirstSuccessAt} minus 5s tolerance); no fresh scan appeared within ${waitMinutes} minutes (${staleCount} stale results)" "${elapsed}"
     elif (( answeredAttempts == 0 )); then
         RecordResult "${testName}" "failed" "ACS never answered the image query within ${waitMinutes} minutes (last error: ${lastQueryError:-unknown}); this is a query failure, not a missing image" "${elapsed}"
     else

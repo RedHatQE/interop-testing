@@ -20,9 +20,14 @@ _propagate_junit () {
     # always replace whatever a previous run left there.
     if [[ -s "${ARTIFACT_DIR}/${mergedJunitFilePerRun}" ]]; then
         if (( postProcessRc == 0 )) || [[ ! -f "${junitFile}" ]] || [[ "${ARTIFACT_DIR}/${mergedJunitFilePerRun}" -nt "${junitFile}" ]]; then
-            cp "${ARTIFACT_DIR}/${mergedJunitFilePerRun}" "${SHARED_DIR}/${mergedJunitFile}" || echo "WARNING: Failed to copy merged JUnit report to SHARED_DIR" >&2
-            rm -f "${SHARED_DIR}/${mergedJunitFilePerRun}" || true
-            return 0
+            if cp "${ARTIFACT_DIR}/${mergedJunitFilePerRun}" "${SHARED_DIR}/${mergedJunitFile}"; then
+                rm -f "${SHARED_DIR}/${mergedJunitFilePerRun}" || true
+                return 0
+            fi
+            # The stable copy failed: keep the per-run report in SHARED_DIR so
+            # this run's result survives beside any stale stable report.
+            echo "WARNING: failed to copy the merged JUnit report to SHARED_DIR; keeping the per-run report" >&2
+        fi
         fi
     fi
     if [[ -f "${junitFile}" ]]; then

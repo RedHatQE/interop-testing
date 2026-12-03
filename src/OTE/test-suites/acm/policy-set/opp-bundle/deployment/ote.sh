@@ -136,9 +136,13 @@ _propagate_junit () {
     # only this function writes the stable name, so a successful merge must
     # always replace whatever a previous run left there.
     if [[ -s "${ARTIFACT_DIR}/${mergedJunitFilePerRun}" ]] && { (( mergeSucceeded )) || [[ ! -e "${junitFile}" ]] || [[ "${ARTIFACT_DIR}/${mergedJunitFilePerRun}" -nt "${junitFile}" ]]; }; then
-        cp "${ARTIFACT_DIR}/${mergedJunitFilePerRun}" "${SHARED_DIR}/${mergedJunitFile}" || printf '%s\n' "WARNING: failed to copy ${ARTIFACT_DIR}/${mergedJunitFilePerRun} to ${SHARED_DIR}/" >&2
-        rm -f "${SHARED_DIR}/${mergedJunitFilePerRun}" || true
-        return 0
+        if cp "${ARTIFACT_DIR}/${mergedJunitFilePerRun}" "${SHARED_DIR}/${mergedJunitFile}"; then
+            rm -f "${SHARED_DIR}/${mergedJunitFilePerRun}" || true
+            return 0
+        fi
+        # The stable copy failed: keep the per-run report in SHARED_DIR so
+        # this run's result survives beside any stale stable report.
+        printf '%s\n' "WARNING: failed to copy ${ARTIFACT_DIR}/${mergedJunitFilePerRun} to ${SHARED_DIR}/; keeping the per-run report" >&2
     fi
     if [[ -e "${junitFile}" ]]; then
         cp "${junitFile}" "${SHARED_DIR}/" || printf '%s\n' "WARNING: failed to copy ${junitFile} to ${SHARED_DIR}/" >&2
