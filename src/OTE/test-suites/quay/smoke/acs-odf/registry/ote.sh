@@ -196,7 +196,6 @@ _propagate_junit () {
             # this run's result survives beside any stale stable report.
             echo "WARNING: failed to copy the merged JUnit report to SHARED_DIR; keeping the per-run report" >&2
         fi
-        fi
     fi
     if [[ -f "${junitFile}" ]]; then
         cp "${junitFile}" "${SHARED_DIR}/" || true
