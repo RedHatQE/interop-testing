@@ -1877,7 +1877,7 @@ else:
     elif (( staleCount > 0 )); then
         typeset floorIso=''
         floorIso="$(date -u -d "@${lastStaleRequiredFloor}" +"%Y-%m-%dT%H:%M:%SZ" 2>/dev/null || printf '%s' "${lastStaleRequiredFloor}")"
-        RecordResult "${testName}" "failed" "ACS scan is stale: scanTime ${lastStaleScanTime} is before required floor ${floorIso} (epoch ${lastStaleRequiredFloor}, first successful request ${acsScanFirstSuccessAt} minus 5s tolerance); no fresh scan appeared within ${waitMinutes} minutes (${staleCount} stale results)" "${elapsed}"
+        RecordResult "${testName}" "failed" "ACS scan is stale: scanTime ${lastStaleScanTime} is before required floor ${floorIso} (epoch ${lastStaleRequiredFloor}, first successful request sent ${acsScanFirstSuccessSentAt} minus 2s tolerance); no fresh scan appeared within ${waitMinutes} minutes (${staleCount} stale results)" "${elapsed}"
     elif (( answeredAttempts == 0 )); then
         RecordResult "${testName}" "failed" "ACS never answered the image query within ${waitMinutes} minutes (last error: ${lastQueryError:-unknown}); this is a query failure, not a missing image" "${elapsed}"
     else
