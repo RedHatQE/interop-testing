@@ -1,0 +1,16 @@
+# Build context is interop/test/ote, the directory that contains go.mod.
+# openshift-tests --extension-local-binaries scans /usr/bin/openshift-tests-extension.gz.
+FROM registry.ci.openshift.org/ocp/builder:rhel-9-golang-1.23 AS builder
+COPY . /src/
+WORKDIR /src
+RUN <<'EOF'
+set -eux
+CGO_ENABLED=0 go build -o acm-virt-tests ./cmd/acm-virt-tests/...
+cp acm-virt-tests /usr/bin/openshift-tests-extension
+gzip -f -k /usr/bin/openshift-tests-extension
+EOF
+
+FROM registry.ci.openshift.org/ocp/4.22:tools
+COPY --from=builder /usr/bin/openshift-tests-extension.gz /usr/bin/openshift-tests-extension.gz
+COPY --from=builder /src/test-suites /home/ote/test-suites
+ENV OTE__TS__DIR=/home/ote/test-suites

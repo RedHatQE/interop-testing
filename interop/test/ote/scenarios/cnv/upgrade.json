@@ -1,0 +1,16 @@
+[
+  {
+    "name": "[sig--cnv--upgrade] OpenShift Virtualization upgrade",
+    "entrypoint": "/bin/bash",
+    "args": [
+      "-c",
+      "${OTE__TS__DIR}/cnv/upgrade/ote.sh"
+    ],
+    "tags": [
+      "acm-virt-cnv-upgrade"
+    ],
+    "timeout": "4h",
+    "testGroup": "cnv/upgrade",
+    "category": "cnv--upgrade"
+  }
+]

@@ -1,0 +1,665 @@
+[
+  {
+    "name": "[spoke-to-hub] Preflight: Providers and Maps Ready",
+    "entrypoint": "/bin/bash",
+    "args": [
+      "-c",
+      "${OTE__TS__DIR}/acm/cclm/acm-virt-bundle/hub-spoke/ote.sh"
+    ],
+    "tags": [
+      "acm-virt-cclm"
+    ],
+    "timeout": "45m",
+    "envVars": {
+      "CCLM__CASE": "[spoke-to-hub] Preflight: Providers and Maps Ready"
+    },
+    "testGroup": "acm/cclm/acm-virt-bundle/hub-spoke",
+    "category": "acm--cclm"
+  },
+  {
+    "name": "[spoke-to-hub] Preflight: DecentralizedLiveMigration Gates",
+    "entrypoint": "/bin/bash",
+    "args": [
+      "-c",
+      "${OTE__TS__DIR}/acm/cclm/acm-virt-bundle/hub-spoke/ote.sh"
+    ],
+    "tags": [
+      "acm-virt-cclm"
+    ],
+    "timeout": "45m",
+    "envVars": {
+      "CCLM__CASE": "[spoke-to-hub] Preflight: DecentralizedLiveMigration Gates"
+    },
+    "testGroup": "acm/cclm/acm-virt-bundle/hub-spoke",
+    "category": "acm--cclm"
+  },
+  {
+    "name": "[spoke-to-hub] Preflight: Sync Controllers Available (src + dst)",
+    "entrypoint": "/bin/bash",
+    "args": [
+      "-c",
+      "${OTE__TS__DIR}/acm/cclm/acm-virt-bundle/hub-spoke/ote.sh"
+    ],
+    "tags": [
+      "acm-virt-cclm"
+    ],
+    "timeout": "45m",
+    "envVars": {
+      "CCLM__CASE": "[spoke-to-hub] Preflight: Sync Controllers Available (src + dst)"
+    },
+    "testGroup": "acm/cclm/acm-virt-bundle/hub-spoke",
+    "category": "acm--cclm"
+  },
+  {
+    "name": "[spoke-to-hub] Preflight: MTV CCLM Feature Gate Active",
+    "entrypoint": "/bin/bash",
+    "args": [
+      "-c",
+      "${OTE__TS__DIR}/acm/cclm/acm-virt-bundle/hub-spoke/ote.sh"
+    ],
+    "tags": [
+      "acm-virt-cclm"
+    ],
+    "timeout": "45m",
+    "envVars": {
+      "CCLM__CASE": "[spoke-to-hub] Preflight: MTV CCLM Feature Gate Active"
+    },
+    "testGroup": "acm/cclm/acm-virt-bundle/hub-spoke",
+    "category": "acm--cclm"
+  },
+  {
+    "name": "[spoke-to-hub] Preflight: Submariner No Globalnet",
+    "entrypoint": "/bin/bash",
+    "args": [
+      "-c",
+      "${OTE__TS__DIR}/acm/cclm/acm-virt-bundle/hub-spoke/ote.sh"
+    ],
+    "tags": [
+      "acm-virt-cclm"
+    ],
+    "timeout": "45m",
+    "envVars": {
+      "CCLM__CASE": "[spoke-to-hub] Preflight: Submariner No Globalnet"
+    },
+    "testGroup": "acm/cclm/acm-virt-bundle/hub-spoke",
+    "category": "acm--cclm"
+  },
+  {
+    "name": "[spoke-to-hub] Preflight: Provider Inventory Refresh",
+    "entrypoint": "/bin/bash",
+    "args": [
+      "-c",
+      "${OTE__TS__DIR}/acm/cclm/acm-virt-bundle/hub-spoke/ote.sh"
+    ],
+    "tags": [
+      "acm-virt-cclm"
+    ],
+    "timeout": "45m",
+    "envVars": {
+      "CCLM__CASE": "[spoke-to-hub] Preflight: Provider Inventory Refresh"
+    },
+    "testGroup": "acm/cclm/acm-virt-bundle/hub-spoke",
+    "category": "acm--cclm"
+  },
+  {
+    "name": "[spoke-to-hub] Preflight: All Source VMs Running",
+    "entrypoint": "/bin/bash",
+    "args": [
+      "-c",
+      "${OTE__TS__DIR}/acm/cclm/acm-virt-bundle/hub-spoke/ote.sh"
+    ],
+    "tags": [
+      "acm-virt-cclm"
+    ],
+    "timeout": "45m",
+    "envVars": {
+      "CCLM__CASE": "[spoke-to-hub] Preflight: All Source VMs Running"
+    },
+    "testGroup": "acm/cclm/acm-virt-bundle/hub-spoke",
+    "category": "acm--cclm"
+  },
+  {
+    "name": "[spoke-to-hub] Preflight: VM Storage Class Mapped",
+    "entrypoint": "/bin/bash",
+    "args": [
+      "-c",
+      "${OTE__TS__DIR}/acm/cclm/acm-virt-bundle/hub-spoke/ote.sh"
+    ],
+    "tags": [
+      "acm-virt-cclm"
+    ],
+    "timeout": "45m",
+    "envVars": {
+      "CCLM__CASE": "[spoke-to-hub] Preflight: VM Storage Class Mapped"
+    },
+    "testGroup": "acm/cclm/acm-virt-bundle/hub-spoke",
+    "category": "acm--cclm"
+  },
+  {
+    "name": "[spoke-to-hub] Pre-migration: Cleanup stale destination resources",
+    "entrypoint": "/bin/bash",
+    "args": [
+      "-c",
+      "${OTE__TS__DIR}/acm/cclm/acm-virt-bundle/hub-spoke/ote.sh"
+    ],
+    "tags": [
+      "acm-virt-cclm"
+    ],
+    "timeout": "45m",
+    "envVars": {
+      "CCLM__CASE": "[spoke-to-hub] Pre-migration: Cleanup stale destination resources"
+    },
+    "testGroup": "acm/cclm/acm-virt-bundle/hub-spoke",
+    "category": "acm--cclm"
+  },
+  {
+    "name": "[spoke-to-hub] Migration: Apply Plan (5 VMs)",
+    "entrypoint": "/bin/bash",
+    "args": [
+      "-c",
+      "${OTE__TS__DIR}/acm/cclm/acm-virt-bundle/hub-spoke/ote.sh"
+    ],
+    "tags": [
+      "acm-virt-cclm"
+    ],
+    "timeout": "45m",
+    "envVars": {
+      "CCLM__CASE": "[spoke-to-hub] Migration: Apply Plan (5 VMs)"
+    },
+    "testGroup": "acm/cclm/acm-virt-bundle/hub-spoke",
+    "category": "acm--cclm"
+  },
+  {
+    "name": "[spoke-to-hub] Migration: Plan Ready",
+    "entrypoint": "/bin/bash",
+    "args": [
+      "-c",
+      "${OTE__TS__DIR}/acm/cclm/acm-virt-bundle/hub-spoke/ote.sh"
+    ],
+    "tags": [
+      "acm-virt-cclm"
+    ],
+    "timeout": "45m",
+    "envVars": {
+      "CCLM__CASE": "[spoke-to-hub] Migration: Plan Ready"
+    },
+    "testGroup": "acm/cclm/acm-virt-bundle/hub-spoke",
+    "category": "acm--cclm"
+  },
+  {
+    "name": "[spoke-to-hub] Migration: Apply Migration",
+    "entrypoint": "/bin/bash",
+    "args": [
+      "-c",
+      "${OTE__TS__DIR}/acm/cclm/acm-virt-bundle/hub-spoke/ote.sh"
+    ],
+    "tags": [
+      "acm-virt-cclm"
+    ],
+    "timeout": "45m",
+    "envVars": {
+      "CCLM__CASE": "[spoke-to-hub] Migration: Apply Migration"
+    },
+    "testGroup": "acm/cclm/acm-virt-bundle/hub-spoke",
+    "category": "acm--cclm"
+  },
+  {
+    "name": "[spoke-to-hub] Migration: Succeeded",
+    "entrypoint": "/bin/bash",
+    "args": [
+      "-c",
+      "${OTE__TS__DIR}/acm/cclm/acm-virt-bundle/hub-spoke/ote.sh"
+    ],
+    "tags": [
+      "acm-virt-cclm"
+    ],
+    "timeout": "45m",
+    "envVars": {
+      "CCLM__CASE": "[spoke-to-hub] Migration: Succeeded"
+    },
+    "testGroup": "acm/cclm/acm-virt-bundle/hub-spoke",
+    "category": "acm--cclm"
+  },
+  {
+    "name": "[spoke-to-hub] Verification: All Destination VMIs Running",
+    "entrypoint": "/bin/bash",
+    "args": [
+      "-c",
+      "${OTE__TS__DIR}/acm/cclm/acm-virt-bundle/hub-spoke/ote.sh"
+    ],
+    "tags": [
+      "acm-virt-cclm"
+    ],
+    "timeout": "45m",
+    "envVars": {
+      "CCLM__CASE": "[spoke-to-hub] Verification: All Destination VMIs Running"
+    },
+    "testGroup": "acm/cclm/acm-virt-bundle/hub-spoke",
+    "category": "acm--cclm"
+  },
+  {
+    "name": "[both] Post-leg-1: Cleanup source spoke VM resources",
+    "entrypoint": "/bin/bash",
+    "args": [
+      "-c",
+      "${OTE__TS__DIR}/acm/cclm/acm-virt-bundle/hub-spoke/ote.sh"
+    ],
+    "tags": [
+      "acm-virt-cclm"
+    ],
+    "timeout": "45m",
+    "envVars": {
+      "CCLM__CASE": "[both] Post-leg-1: Cleanup source spoke VM resources"
+    },
+    "testGroup": "acm/cclm/acm-virt-bundle/hub-spoke",
+    "category": "acm--cclm"
+  },
+  {
+    "name": "[hub-to-spoke-return] Preflight: Providers and Maps Ready",
+    "entrypoint": "/bin/bash",
+    "args": [
+      "-c",
+      "${OTE__TS__DIR}/acm/cclm/acm-virt-bundle/hub-spoke/ote.sh"
+    ],
+    "tags": [
+      "acm-virt-cclm"
+    ],
+    "timeout": "45m",
+    "envVars": {
+      "CCLM__CASE": "[hub-to-spoke-return] Preflight: Providers and Maps Ready"
+    },
+    "testGroup": "acm/cclm/acm-virt-bundle/hub-spoke",
+    "category": "acm--cclm"
+  },
+  {
+    "name": "[hub-to-spoke-return] Preflight: DecentralizedLiveMigration Gates",
+    "entrypoint": "/bin/bash",
+    "args": [
+      "-c",
+      "${OTE__TS__DIR}/acm/cclm/acm-virt-bundle/hub-spoke/ote.sh"
+    ],
+    "tags": [
+      "acm-virt-cclm"
+    ],
+    "timeout": "45m",
+    "envVars": {
+      "CCLM__CASE": "[hub-to-spoke-return] Preflight: DecentralizedLiveMigration Gates"
+    },
+    "testGroup": "acm/cclm/acm-virt-bundle/hub-spoke",
+    "category": "acm--cclm"
+  },
+  {
+    "name": "[hub-to-spoke-return] Preflight: Sync Controllers Available (src + dst)",
+    "entrypoint": "/bin/bash",
+    "args": [
+      "-c",
+      "${OTE__TS__DIR}/acm/cclm/acm-virt-bundle/hub-spoke/ote.sh"
+    ],
+    "tags": [
+      "acm-virt-cclm"
+    ],
+    "timeout": "45m",
+    "envVars": {
+      "CCLM__CASE": "[hub-to-spoke-return] Preflight: Sync Controllers Available (src + dst)"
+    },
+    "testGroup": "acm/cclm/acm-virt-bundle/hub-spoke",
+    "category": "acm--cclm"
+  },
+  {
+    "name": "[hub-to-spoke-return] Preflight: MTV CCLM Feature Gate Active",
+    "entrypoint": "/bin/bash",
+    "args": [
+      "-c",
+      "${OTE__TS__DIR}/acm/cclm/acm-virt-bundle/hub-spoke/ote.sh"
+    ],
+    "tags": [
+      "acm-virt-cclm"
+    ],
+    "timeout": "45m",
+    "envVars": {
+      "CCLM__CASE": "[hub-to-spoke-return] Preflight: MTV CCLM Feature Gate Active"
+    },
+    "testGroup": "acm/cclm/acm-virt-bundle/hub-spoke",
+    "category": "acm--cclm"
+  },
+  {
+    "name": "[hub-to-spoke-return] Preflight: Submariner No Globalnet",
+    "entrypoint": "/bin/bash",
+    "args": [
+      "-c",
+      "${OTE__TS__DIR}/acm/cclm/acm-virt-bundle/hub-spoke/ote.sh"
+    ],
+    "tags": [
+      "acm-virt-cclm"
+    ],
+    "timeout": "45m",
+    "envVars": {
+      "CCLM__CASE": "[hub-to-spoke-return] Preflight: Submariner No Globalnet"
+    },
+    "testGroup": "acm/cclm/acm-virt-bundle/hub-spoke",
+    "category": "acm--cclm"
+  },
+  {
+    "name": "[hub-to-spoke-return] Preflight: Provider Inventory Refresh",
+    "entrypoint": "/bin/bash",
+    "args": [
+      "-c",
+      "${OTE__TS__DIR}/acm/cclm/acm-virt-bundle/hub-spoke/ote.sh"
+    ],
+    "tags": [
+      "acm-virt-cclm"
+    ],
+    "timeout": "45m",
+    "envVars": {
+      "CCLM__CASE": "[hub-to-spoke-return] Preflight: Provider Inventory Refresh"
+    },
+    "testGroup": "acm/cclm/acm-virt-bundle/hub-spoke",
+    "category": "acm--cclm"
+  },
+  {
+    "name": "[hub-to-spoke-return] Preflight: All Source VMs Running",
+    "entrypoint": "/bin/bash",
+    "args": [
+      "-c",
+      "${OTE__TS__DIR}/acm/cclm/acm-virt-bundle/hub-spoke/ote.sh"
+    ],
+    "tags": [
+      "acm-virt-cclm"
+    ],
+    "timeout": "45m",
+    "envVars": {
+      "CCLM__CASE": "[hub-to-spoke-return] Preflight: All Source VMs Running"
+    },
+    "testGroup": "acm/cclm/acm-virt-bundle/hub-spoke",
+    "category": "acm--cclm"
+  },
+  {
+    "name": "[hub-to-spoke-return] Preflight: VM Storage Class Mapped",
+    "entrypoint": "/bin/bash",
+    "args": [
+      "-c",
+      "${OTE__TS__DIR}/acm/cclm/acm-virt-bundle/hub-spoke/ote.sh"
+    ],
+    "tags": [
+      "acm-virt-cclm"
+    ],
+    "timeout": "45m",
+    "envVars": {
+      "CCLM__CASE": "[hub-to-spoke-return] Preflight: VM Storage Class Mapped"
+    },
+    "testGroup": "acm/cclm/acm-virt-bundle/hub-spoke",
+    "category": "acm--cclm"
+  },
+  {
+    "name": "[hub-to-spoke-return] Pre-migration: Cleanup stale destination resources",
+    "entrypoint": "/bin/bash",
+    "args": [
+      "-c",
+      "${OTE__TS__DIR}/acm/cclm/acm-virt-bundle/hub-spoke/ote.sh"
+    ],
+    "tags": [
+      "acm-virt-cclm"
+    ],
+    "timeout": "45m",
+    "envVars": {
+      "CCLM__CASE": "[hub-to-spoke-return] Pre-migration: Cleanup stale destination resources"
+    },
+    "testGroup": "acm/cclm/acm-virt-bundle/hub-spoke",
+    "category": "acm--cclm"
+  },
+  {
+    "name": "[hub-to-spoke-return] Migration: Apply Plan (5 VMs)",
+    "entrypoint": "/bin/bash",
+    "args": [
+      "-c",
+      "${OTE__TS__DIR}/acm/cclm/acm-virt-bundle/hub-spoke/ote.sh"
+    ],
+    "tags": [
+      "acm-virt-cclm"
+    ],
+    "timeout": "45m",
+    "envVars": {
+      "CCLM__CASE": "[hub-to-spoke-return] Migration: Apply Plan (5 VMs)"
+    },
+    "testGroup": "acm/cclm/acm-virt-bundle/hub-spoke",
+    "category": "acm--cclm"
+  },
+  {
+    "name": "[hub-to-spoke-return] Migration: Plan Ready",
+    "entrypoint": "/bin/bash",
+    "args": [
+      "-c",
+      "${OTE__TS__DIR}/acm/cclm/acm-virt-bundle/hub-spoke/ote.sh"
+    ],
+    "tags": [
+      "acm-virt-cclm"
+    ],
+    "timeout": "45m",
+    "envVars": {
+      "CCLM__CASE": "[hub-to-spoke-return] Migration: Plan Ready"
+    },
+    "testGroup": "acm/cclm/acm-virt-bundle/hub-spoke",
+    "category": "acm--cclm"
+  },
+  {
+    "name": "[hub-to-spoke-return] Migration: Apply Migration",
+    "entrypoint": "/bin/bash",
+    "args": [
+      "-c",
+      "${OTE__TS__DIR}/acm/cclm/acm-virt-bundle/hub-spoke/ote.sh"
+    ],
+    "tags": [
+      "acm-virt-cclm"
+    ],
+    "timeout": "45m",
+    "envVars": {
+      "CCLM__CASE": "[hub-to-spoke-return] Migration: Apply Migration"
+    },
+    "testGroup": "acm/cclm/acm-virt-bundle/hub-spoke",
+    "category": "acm--cclm"
+  },
+  {
+    "name": "[hub-to-spoke-return] Migration: Succeeded",
+    "entrypoint": "/bin/bash",
+    "args": [
+      "-c",
+      "${OTE__TS__DIR}/acm/cclm/acm-virt-bundle/hub-spoke/ote.sh"
+    ],
+    "tags": [
+      "acm-virt-cclm"
+    ],
+    "timeout": "45m",
+    "envVars": {
+      "CCLM__CASE": "[hub-to-spoke-return] Migration: Succeeded"
+    },
+    "testGroup": "acm/cclm/acm-virt-bundle/hub-spoke",
+    "category": "acm--cclm"
+  },
+  {
+    "name": "[hub-to-spoke-return] Verification: All Destination VMIs Running",
+    "entrypoint": "/bin/bash",
+    "args": [
+      "-c",
+      "${OTE__TS__DIR}/acm/cclm/acm-virt-bundle/hub-spoke/ote.sh"
+    ],
+    "tags": [
+      "acm-virt-cclm"
+    ],
+    "timeout": "45m",
+    "envVars": {
+      "CCLM__CASE": "[hub-to-spoke-return] Verification: All Destination VMIs Running"
+    },
+    "testGroup": "acm/cclm/acm-virt-bundle/hub-spoke",
+    "category": "acm--cclm"
+  },
+  {
+    "name": "Verification: Destination VMIs Running",
+    "entrypoint": "/bin/bash",
+    "args": [
+      "-c",
+      "${OTE__TS__DIR}/acm/cclm/acm-virt-bundle/hub-spoke/ote.sh"
+    ],
+    "tags": [
+      "acm-virt-cclm"
+    ],
+    "timeout": "45m",
+    "envVars": {
+      "CCLM__CASE": "Verification: Destination VMIs Running"
+    },
+    "testGroup": "acm/cclm/acm-virt-bundle/hub-spoke",
+    "category": "acm--cclm"
+  },
+  {
+    "name": "Verification: Destination VM runStrategy",
+    "entrypoint": "/bin/bash",
+    "args": [
+      "-c",
+      "${OTE__TS__DIR}/acm/cclm/acm-virt-bundle/hub-spoke/ote.sh"
+    ],
+    "tags": [
+      "acm-virt-cclm"
+    ],
+    "timeout": "45m",
+    "envVars": {
+      "CCLM__CASE": "Verification: Destination VM runStrategy"
+    },
+    "testGroup": "acm/cclm/acm-virt-bundle/hub-spoke",
+    "category": "acm--cclm"
+  },
+  {
+    "name": "Verification: Source VMIM Not Failed",
+    "entrypoint": "/bin/bash",
+    "args": [
+      "-c",
+      "${OTE__TS__DIR}/acm/cclm/acm-virt-bundle/hub-spoke/ote.sh"
+    ],
+    "tags": [
+      "acm-virt-cclm"
+    ],
+    "timeout": "45m",
+    "envVars": {
+      "CCLM__CASE": "Verification: Source VMIM Not Failed"
+    },
+    "testGroup": "acm/cclm/acm-virt-bundle/hub-spoke",
+    "category": "acm--cclm"
+  },
+  {
+    "name": "Verification: VM SSH Port Probe",
+    "entrypoint": "/bin/bash",
+    "args": [
+      "-c",
+      "${OTE__TS__DIR}/acm/cclm/acm-virt-bundle/hub-spoke/ote.sh"
+    ],
+    "tags": [
+      "acm-virt-cclm"
+    ],
+    "timeout": "45m",
+    "envVars": {
+      "CCLM__CASE": "Verification: VM SSH Port Probe"
+    },
+    "testGroup": "acm/cclm/acm-virt-bundle/hub-spoke",
+    "category": "acm--cclm"
+  },
+  {
+    "name": "Verification: Destination SSH Login",
+    "entrypoint": "/bin/bash",
+    "args": [
+      "-c",
+      "${OTE__TS__DIR}/acm/cclm/acm-virt-bundle/hub-spoke/ote.sh"
+    ],
+    "tags": [
+      "acm-virt-cclm"
+    ],
+    "timeout": "45m",
+    "envVars": {
+      "CCLM__CASE": "Verification: Destination SSH Login"
+    },
+    "testGroup": "acm/cclm/acm-virt-bundle/hub-spoke",
+    "category": "acm--cclm"
+  },
+  {
+    "name": "Verification: VM Data Integrity",
+    "entrypoint": "/bin/bash",
+    "args": [
+      "-c",
+      "${OTE__TS__DIR}/acm/cclm/acm-virt-bundle/hub-spoke/ote.sh"
+    ],
+    "tags": [
+      "acm-virt-cclm"
+    ],
+    "timeout": "45m",
+    "envVars": {
+      "CCLM__CASE": "Verification: VM Data Integrity"
+    },
+    "testGroup": "acm/cclm/acm-virt-bundle/hub-spoke",
+    "category": "acm--cclm"
+  },
+  {
+    "name": "Verification: Guest Disk I/O",
+    "entrypoint": "/bin/bash",
+    "args": [
+      "-c",
+      "${OTE__TS__DIR}/acm/cclm/acm-virt-bundle/hub-spoke/ote.sh"
+    ],
+    "tags": [
+      "acm-virt-cclm"
+    ],
+    "timeout": "45m",
+    "envVars": {
+      "CCLM__CASE": "Verification: Guest Disk I/O"
+    },
+    "testGroup": "acm/cclm/acm-virt-bundle/hub-spoke",
+    "category": "acm--cclm"
+  },
+  {
+    "name": "Verification: Guest Network Reachability",
+    "entrypoint": "/bin/bash",
+    "args": [
+      "-c",
+      "${OTE__TS__DIR}/acm/cclm/acm-virt-bundle/hub-spoke/ote.sh"
+    ],
+    "tags": [
+      "acm-virt-cclm"
+    ],
+    "timeout": "45m",
+    "envVars": {
+      "CCLM__CASE": "Verification: Guest Network Reachability"
+    },
+    "testGroup": "acm/cclm/acm-virt-bundle/hub-spoke",
+    "category": "acm--cclm"
+  },
+  {
+    "name": "Verification: PVC Attachment",
+    "entrypoint": "/bin/bash",
+    "args": [
+      "-c",
+      "${OTE__TS__DIR}/acm/cclm/acm-virt-bundle/hub-spoke/ote.sh"
+    ],
+    "tags": [
+      "acm-virt-cclm"
+    ],
+    "timeout": "45m",
+    "envVars": {
+      "CCLM__CASE": "Verification: PVC Attachment"
+    },
+    "testGroup": "acm/cclm/acm-virt-bundle/hub-spoke",
+    "category": "acm--cclm"
+  },
+  {
+    "name": "Verification: PVC Integrity",
+    "entrypoint": "/bin/bash",
+    "args": [
+      "-c",
+      "${OTE__TS__DIR}/acm/cclm/acm-virt-bundle/hub-spoke/ote.sh"
+    ],
+    "tags": [
+      "acm-virt-cclm"
+    ],
+    "timeout": "45m",
+    "envVars": {
+      "CCLM__CASE": "Verification: PVC Integrity"
+    },
+    "testGroup": "acm/cclm/acm-virt-bundle/hub-spoke",
+    "category": "acm--cclm"
+  }
+]
