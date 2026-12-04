@@ -73,6 +73,3 @@ WORKDIR /home/ote
 
 # Run as non-root user
 USER 1001
-
-# Entry point - the OTE binary
-ENTRYPOINT ["ote--interop"]
