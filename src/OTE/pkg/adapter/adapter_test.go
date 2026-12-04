@@ -257,12 +257,56 @@ func TestRunScenario_Fail(t *testing.T) {
 	sc := ScenarioSpec{
 		Name:    "[sig-test] fail test",
 		Product: "prod",
-		Command: []string{"sh", "-c", "exit 1"},
+		Command: []string{"sh", "-c", "echo 'FAIL: the check exploded' >&2; exit 1"},
 	}
 
 	result := runScenario(context.Background(), sc)
 	if result.Result != et.ResultFailed {
 		t.Errorf("expected failed, got %v", result.Result)
+	}
+	// The framework's JUnit rendering drops Output for failed tests, so the
+	// scenario's failure reason must travel in the error message.
+	if !strings.Contains(result.Error, "exit status 1") {
+		t.Errorf("expected exit status in error, got: %s", result.Error)
+	}
+	if !strings.Contains(result.Error, "FAIL: the check exploded") {
+		t.Errorf("expected the scenario's failure reason in error, got: %s", result.Error)
+	}
+}
+
+func TestFailureMessage(t *testing.T) {
+	err := fmt.Errorf("exit status 1")
+	if got := failureMessage(err, ""); got != "exit status 1" {
+		t.Errorf("empty output should keep the bare error, got %q", got)
+	}
+	got := failureMessage(err, "line1\nFAIL: something\n\n")
+	if !strings.Contains(got, "exit status 1") || !strings.Contains(got, "FAIL: something") {
+		t.Errorf("expected error plus output tail, got %q", got)
+	}
+	if got != "exit status 1\nline1\nFAIL: something" {
+		t.Errorf("trailing blank lines should be dropped, got %q", got)
+	}
+}
+
+func TestOutputTail(t *testing.T) {
+	if got := outputTail("", 5, 100); got != "" {
+		t.Errorf("empty output, got %q", got)
+	}
+	var sb strings.Builder
+	for i := 1; i <= 10; i++ {
+		fmt.Fprintf(&sb, "line%d\n", i)
+	}
+	got := outputTail(sb.String(), 3, 1000)
+	if got != "line8\nline9\nline10" {
+		t.Errorf("expected the last 3 lines, got %q", got)
+	}
+	got = outputTail("abcdef\nghijkl", 10, 4)
+	if got != "ijkl" {
+		t.Errorf("expected the byte cap to keep the tail, got %q", got)
+	}
+	got = outputTail("crlf\r\nlines\r\n", 10, 1000)
+	if got != "crlf\nlines" {
+		t.Errorf("expected CRLF normalization and trailing blank drop, got %q", got)
 	}
 }
 

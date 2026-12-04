@@ -437,10 +437,10 @@ func runScenario(ctx context.Context, sc ScenarioSpec) *et.ExtensionTestResult {
 				}
 				// Any other non-zero exit is a failure.
 				res = et.ResultFailed
-				errMsg = err.Error()
+				errMsg = failureMessage(err, buf.String())
 			} else {
 				res = et.ResultFailed
-				errMsg = err.Error()
+				errMsg = failureMessage(err, buf.String())
 			}
 		}
 	case <-runCtx.Done():
@@ -474,6 +474,38 @@ func runScenario(ctx context.Context, sc ScenarioSpec) *et.ExtensionTestResult {
 	}
 
 	return result(sc, start, time.Now(), res, buf.String(), errMsg)
+}
+
+// failureMessage makes a failed scenario's JUnit entry actionable: the
+// framework's JUnit rendering of a failed test carries only the error
+// message (the captured output is dropped for failures), and the exit
+// status alone ("exit status 1") does not say which check failed. The
+// scenario scripts report their failing check on stderr, so the tail of
+// the combined output travels in the error message.
+func failureMessage(err error, output string) string {
+	msg := err.Error()
+	tail := outputTail(output, 20, 2048)
+	if tail == "" {
+		return msg
+	}
+	return msg + "\n" + tail
+}
+
+// outputTail returns the last non-empty lines of output, at most maxLines
+// lines and maxBytes bytes.
+func outputTail(output string, maxLines, maxBytes int) string {
+	lines := strings.Split(strings.ReplaceAll(output, "\r\n", "\n"), "\n")
+	for len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) == "" {
+		lines = lines[:len(lines)-1]
+	}
+	if len(lines) > maxLines {
+		lines = lines[len(lines)-maxLines:]
+	}
+	tail := strings.Join(lines, "\n")
+	if len(tail) > maxBytes {
+		tail = tail[len(tail)-maxBytes:]
+	}
+	return tail
 }
 
 func result(sc ScenarioSpec, start, end time.Time, res et.Result, output, errMsg string) *et.ExtensionTestResult {

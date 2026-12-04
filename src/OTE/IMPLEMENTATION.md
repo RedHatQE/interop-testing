@@ -8,7 +8,7 @@ architecture with a generic exec adapter (no Ginkgo).
 - **Module:** `github.com/RedHatQE/interop-testing/src/OTE`
 - **Binary / project root:** `ote--interop` / `src/OTE/`
 - **Go:** 1.23+ · **OTE framework:** `github.com/openshift-eng/openshift-tests-extension`
-- **Totals:** 5 components · **48 tests** · **47 suites**
+- **Totals:** 5 components · **44 tests** · **47 suites**
 
 > Companion doc: `README.md` (quick‑start oriented). This file is the deep
 > implementation reference and the current source‑of‑truth catalog snapshot.
@@ -108,7 +108,7 @@ File shape: `{ "scenarios": [ ScenarioSpec, ... ] }`.
 | `category` | string | | Functional area. → tag `category`. |
 | `labels` | []string | | Membership flags (scenario/depth/product): `OPP`, `ACM-VIRT`, `SMOKE`, `QUAY-E2E`, … |
 | `tags` | map[string]string | | Arbitrary extra key/value tags, merged into the spec tags (e.g. `{"tier":"0","TestGroup":"policy-set/opp-bundle/deployment"}`). `product`/`category` are reserved and always win. |
-| `lifecycle` | string | | `informing` (used throughout) or `blocking`. |
+| `lifecycle` | string | | `informing` or `blocking`. Real workflow tests are `blocking` (a failure fails the suite and gates CI); harness-wiring and installation probes are `informing` (reported, not gating). |
 | `timeout` | string | | Go duration (`"30m"`); wraps the exec in a context timeout. |
 | `include` | string | | CEL env gate (`platform=="aws"`); test runs only where true. |
 | `command` | []string | ✅ | argv executed as a subprocess. |
@@ -215,7 +215,7 @@ label axis is auto-discovered from the loaded scenarios at runtime as
 | `tag//acm//product//acm` | `tags["product"] == "acm"` |
 | `tag//acm//tier//0` | `"tier" in tags && tags["tier"] == "0"` |
 
-### Quay — `quay:layered-product:interop-test` (10 suites, 8 tests)
+### Quay — `quay:layered-product:interop-test` (10 suites, 5 tests)
 | Suite | Qualifier |
 |-------|-----------|
 | `label//OPP` | `labels.exists(l, l=="OPP")` |
@@ -240,7 +240,7 @@ label axis is auto-discovered from the loaded scenarios at runtime as
 | `tag//acs//category//acs--vulnerability` | `tags["category"] == "acs--vulnerability"` |
 | `tag//acs//product//acs` | `tags["product"] == "acs"` |
 
-### ODF — `odf:layered-product:interop-test` (7 suites, 9 tests)
+### ODF — `odf:layered-product:interop-test` (7 suites, 8 tests)
 | Suite | Qualifier |
 |-------|-----------|
 | `label//ODF-E2E` | `labels.exists(l, l=="ODF-E2E")` |
@@ -270,79 +270,76 @@ label axis is auto-discovered from the loaded scenarios at runtime as
 
 ---
 
-## 8. Full test catalog (current snapshot — 48 tests)
+## 8. Full test catalog (current snapshot — 44 tests)
 
 Format: `category | labels | name` (custom tags in trailing parentheses).
-Generated from `./ote--interop list tests` at this head.
+Generated from `./ote--interop list tests` at this head. Real workflow tests
+(the `ote.sh` and playwright runners) are `blocking`; the harness-wiring and
+installation probes are `informing`.
 
 ### ACM (16)
 ```
 acm--e2e	OPP,SMOKE	[sig--acm--e2e] ACM e2e harness is wired
-acm--e2e	OPP	[sig--acm--e2e] ACM managed cluster import workflow succeeds
-acm--e2e	ACM-VIRT	[sig--acm--e2e] ACM imports a cluster running OpenShift Virtualization
+acm--e2e	OPP	[sig--acm--e2e] a managed cluster exists
+acm--e2e	ACM-VIRT	[sig--acm--e2e] the KubeVirt operator is installed
 acm--gre	OPP,SMOKE	[sig--acm--gre] ACM GRE harness is wired
-acm--gre	OPP	[sig--acm--gre] ACM GRE reporting is enabled
+acm--gre	OPP	[sig--acm--gre] GRE reporting harness is wired
 acm--lifecycle	OPP,SMOKE	[sig--acm--lifecycle] lifecycle harness is wired
-acm--lifecycle	OPP	[sig--acm--lifecycle] managed cluster create and destroy
+acm--lifecycle	OPP	[sig--acm--lifecycle] a managed cluster exists
 acm--policy-set	OPP,SMOKE	[sig--acm--policy-set] policy-set harness is wired   (TestGroup=policy-set/opp-bundle/deployment)
 acm--policy-set	OPP	[sig--acm--policy-set] PolicySet applies grouped policies   (TestGroup=policy-set/opp-bundle/deployment)
 acm--policy-set	OPP	[sig--acm--policy-set] Security scan of container images in ACS app deployment   (TestGroup=policy-set/security-scan/ctr-img/acs/app-deployment)
 acm--policy	OPP,SMOKE	[sig--acm--policy] ACM policy harness is wired
 acm--policy	OPP	[sig--acm--policy] ACM governance policy framework is installed
-acm--policy	ACM-VIRT	[sig--acm--policy] ACM policy governs VirtualMachine resources
+acm--policy	ACM-VIRT	[sig--acm--policy] VirtualMachine governance harness is wired
 acm--upgrade	OPP,SMOKE	[sig--acm--upgrade] ACM upgrade harness is wired   (owner=interop-qe,tier=0)
-acm--upgrade	OPP	[sig--acm--upgrade] ACM subscription targets an upgrade channel
-acm--upgrade	OPP	[sig--acm--upgrade] MultiClusterHub reports healthy after upgrade
+acm--upgrade	OPP	[sig--acm--upgrade] ACM subscription has a channel set
+acm--upgrade	OPP	[sig--acm--upgrade] MultiClusterHub status phase is Running
 ```
 
-### Quay (8)
+### QUAY (5)
 ```
-quay--organization	OPP,QUAY-E2E	[sig--quay--organization] create an organization
-quay--organization	OPP,QUAY-E2E	[sig--quay--organization] manage team membership
+quay--organization	OPP,QUAY-E2E	[sig--quay--organization] organization harness is wired
 quay--repository	OPP,QUAY-E2E,SMOKE	[sig--quay--repository] Quay web e2e harness is wired
 quay--repository	OPP,QUAY-E2E	[sig--quay--repository] create and browse a repository
-quay--repository	OPP,QUAY-E2E	[sig--quay--repository] push and list image tags
-quay--robot	OPP,QUAY-E2E	[sig--quay--robot] create a robot account
-quay--robot	OPP,QUAY-E2E	[sig--quay--robot] grant robot repository permissions
+quay--robot	OPP,QUAY-E2E	[sig--quay--robot] robot-account harness is wired
 quay--smoke	OPP,SMOKE	[sig--quay--smoke] Quay registry integration with ACS and ODF   (TestGroup=smoke/acs-odf/registry)
 ```
 
 ### ACS (8)
 ```
 acs--admission	ACS-E2E,SMOKE	[sig--acs--admission] admission harness is wired
-acs--admission	ACS-E2E	[sig--acs--admission] admission controller blocks a violating deployment
+acs--admission	ACS-E2E	[sig--acs--admission] admission enforcement harness is wired
 acs--compliance	ACS-E2E,SMOKE	[sig--acs--compliance] compliance harness is wired
-acs--compliance	ACS-E2E	[sig--acs--compliance] compliance scan produces results
-acs--network	ACS-E2E	[sig--acs--network] network graph renders flows
-acs--network	ACS-E2E	[sig--acs--network] network policy simulation applies
+acs--compliance	ACS-E2E	[sig--acs--compliance] compliance scan harness is wired
+acs--network	ACS-E2E	[sig--acs--network] network graph harness is wired
+acs--network	ACS-E2E	[sig--acs--network] network policy simulation harness is wired
 acs--vulnerability	ACS-E2E,SMOKE	[sig--acs--vulnerability] ACS e2e harness is wired
 acs--vulnerability	ACS-E2E	[sig--acs--vulnerability] Scanner reports image vulnerabilities
 ```
 
-### ODF (9)
+### ODF (8)
 ```
 odf--block	ODF-E2E,SMOKE	[sig--odf--block] block harness is wired
-odf--block	ODF-E2E	[sig--odf--block] RBD PVC provisions and binds
+odf--block	ODF-E2E	[sig--odf--block] RBD storage class is available
 odf--cephhealth	ODF-E2E,SMOKE	[sig--odf--cephhealth] ODF e2e harness is wired
 odf--cephhealth	ODF-E2E	[sig--odf--cephhealth] Ceph cluster reports HEALTH_OK
-odf--file	ODF-E2E	[sig--odf--file] CephFS PVC provisions and binds
-odf--file	ODF-E2E	[sig--odf--file] CephFS supports ReadWriteMany
+odf--file	ODF-E2E	[sig--odf--file] CephFS storage class is available
+odf--file	ODF-E2E	[sig--odf--file] CephFS harness is wired
 odf--object	ODF-E2E,SMOKE	[sig--odf--object] object harness is wired
-odf--object	ODF-E2E	[sig--odf--object] NooBaa object bucket claim provisions
-odf--object	ODF-E2E	[sig--odf--object] RGW S3 endpoint is reachable
+odf--object	ODF-E2E	[sig--odf--object] ObjectBucketClaim CRD is installed
 ```
 
 ### CNV (7)
 ```
-cnv--migration	CNV-E2E	[sig--cnv--migration] live migration completes
+cnv--migration	CNV-E2E	[sig--cnv--migration] live migration harness is wired
 cnv--network	CNV-E2E,SMOKE	[sig--cnv--network] network harness is wired
-cnv--network	CNV-E2E	[sig--cnv--network] a VM attaches to a secondary network
+cnv--network	CNV-E2E	[sig--cnv--network] secondary network attachment API is installed
 cnv--storage	CNV-E2E,SMOKE	[sig--cnv--storage] storage harness is wired
-cnv--storage	CNV-E2E	[sig--cnv--storage] a DataVolume imports and binds
+cnv--storage	CNV-E2E	[sig--cnv--storage] DataVolume CRD is installed
 cnv--vm	CNV-E2E,SMOKE	[sig--cnv--vm] CNV e2e harness is wired
-cnv--vm	CNV-E2E	[sig--cnv--vm] a VirtualMachine starts and reaches Running
+cnv--vm	CNV-E2E	[sig--cnv--vm] a VirtualMachine reports phase Running
 ```
-
 ---
 
 ## 9. Build
@@ -465,4 +462,4 @@ Relative to the `chaos-tests-extension` reference:
 
 ---
 
-*Snapshot generated from the live binary: 5 components, 48 tests, 47 suites.*
+*Snapshot generated from the live binary: 5 components, 44 tests, 47 suites.*

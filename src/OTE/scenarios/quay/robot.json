@@ -1,25 +1,8 @@
 {
   "scenarios": [
     {
-      "name": "[sig--quay--robot] create a robot account",
-      "product": "quay",
-      "category": "quay--robot",
-      "labels": [
-        "OPP",
-        "QUAY-E2E"
-      ],
-      "lifecycle": "informing",
-      "skipIfEnvUnset": [
-        "QUAY_URL"
-      ],
-      "command": [
-        "bash",
-        "${OTE__TS__DIR}/utils/check-harness.sh",
-        "quay-robot"
-      ]
-    },
-    {
-      "name": "[sig--quay--robot] grant robot repository permissions",
+      "name": "[sig--quay--robot] robot-account harness is wired",
+      "originalName": "[sig--quay--robot] create a robot account",
       "product": "quay",
       "category": "quay--robot",
       "labels": [

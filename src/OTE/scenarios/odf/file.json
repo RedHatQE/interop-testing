@@ -1,7 +1,8 @@
 {
   "scenarios": [
     {
-      "name": "[sig--odf--file] CephFS PVC provisions and binds",
+      "name": "[sig--odf--file] CephFS storage class is available",
+      "originalName": "[sig--odf--file] CephFS PVC provisions and binds",
       "product": "odf",
       "category": "odf--file",
       "labels": [
@@ -18,7 +19,8 @@
       ]
     },
     {
-      "name": "[sig--odf--file] CephFS supports ReadWriteMany",
+      "name": "[sig--odf--file] CephFS harness is wired",
+      "originalName": "[sig--odf--file] CephFS supports ReadWriteMany",
       "product": "odf",
       "category": "odf--file",
       "labels": [

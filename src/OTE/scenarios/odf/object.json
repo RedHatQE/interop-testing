@@ -16,7 +16,8 @@
       ]
     },
     {
-      "name": "[sig--odf--object] NooBaa object bucket claim provisions",
+      "name": "[sig--odf--object] ObjectBucketClaim CRD is installed",
+      "originalName": "[sig--odf--object] NooBaa object bucket claim provisions",
       "product": "odf",
       "category": "odf--object",
       "labels": [
@@ -30,23 +31,6 @@
         "bash",
         "${OTE__TS__DIR}/utils/check-crd-exists.sh",
         "objectbucketclaims.objectbucket.io"
-      ]
-    },
-    {
-      "name": "[sig--odf--object] RGW S3 endpoint is reachable",
-      "product": "odf",
-      "category": "odf--object",
-      "labels": [
-        "ODF-E2E"
-      ],
-      "lifecycle": "informing",
-      "skipIfEnvUnset": [
-        "KUBECONFIG"
-      ],
-      "command": [
-        "bash",
-        "${OTE__TS__DIR}/utils/check-harness.sh",
-        "odf-object"
       ]
     }
   ]

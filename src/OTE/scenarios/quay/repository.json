@@ -24,7 +24,7 @@
         "OPP",
         "QUAY-E2E"
       ],
-      "lifecycle": "informing",
+      "lifecycle": "blocking",
       "skipIfEnvUnset": [
         "QUAY_URL"
       ],
@@ -32,24 +32,6 @@
         "bash",
         "-c",
         "pnpm --dir \"${QUAY_WEB_DIR:-web}\" run test:e2e -- playwright/repository.spec.ts"
-      ]
-    },
-    {
-      "name": "[sig--quay--repository] push and list image tags",
-      "product": "quay",
-      "category": "quay--repository",
-      "labels": [
-        "OPP",
-        "QUAY-E2E"
-      ],
-      "lifecycle": "informing",
-      "skipIfEnvUnset": [
-        "QUAY_URL"
-      ],
-      "command": [
-        "bash",
-        "${OTE__TS__DIR}/utils/check-harness.sh",
-        "quay-repository"
       ]
     }
   ]

@@ -25,7 +25,7 @@
       "labels": [
         "OPP"
       ],
-      "lifecycle": "informing",
+      "lifecycle": "blocking",
       "skipIfEnvUnset": [
         "KUBECONFIG"
       ],
@@ -45,7 +45,7 @@
       "labels": [
         "OPP"
       ],
-      "lifecycle": "informing",
+      "lifecycle": "blocking",
       "skipIfEnvUnset": [
         "KUBECONFIG"
       ],

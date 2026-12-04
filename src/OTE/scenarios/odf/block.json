@@ -16,7 +16,8 @@
       ]
     },
     {
-      "name": "[sig--odf--block] RBD PVC provisions and binds",
+      "name": "[sig--odf--block] RBD storage class is available",
+      "originalName": "[sig--odf--block] RBD PVC provisions and binds",
       "product": "odf",
       "category": "odf--block",
       "labels": [

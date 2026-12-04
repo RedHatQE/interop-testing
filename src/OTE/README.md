@@ -135,11 +135,11 @@ A `ScenarioSpec`:
 | Field            | Type              | Required | Meaning                                                                                       |
 |------------------|-------------------|----------|-----------------------------------------------------------------------------------------------|
 | `name`           | string            | ✅       | OTE test name. Convention: `[sig--<product>--<area>] description`.                           |
-| `originalName`   | string            |          | Previous name when a test is renamed; the OTE `update` command refuses silent removals.      |
+| `originalName`   | string            |          | Previous name when a test is renamed (provenance for consumers tracking the rename).          |
 | `product`        | string            | ✅       | Routes the spec to a component (`acm`,`quay`,`acs`,`odf`,`cnv`). → tag `product`.            |
 | `category`       | string            |          | Functional area. → tag `category`. **Convention:** use `--` separator (`acm--policy`, not `acm-policy`). |
 | `labels`         | []string          |          | Membership flags: scenario (`OPP`,`ACM-VIRT`), depth (`SMOKE`), product (`QUAY-E2E`, …).     |
-| `lifecycle`      | string            |          | `informing` or `blocking`; the default is `blocking`. Unrecognized values are rejected at build time. |
+| `lifecycle`      | string            |          | `informing` or `blocking`; the default is `blocking`. Unrecognized values are rejected at build time. Contract: real workflow tests are `blocking` (a failure fails the suite and gates CI); harness-wiring and installation probes are `informing` (reported, not gating). |
 | `tags`           | map[string]string |          | Arbitrary extra key/value tags (e.g. `{"tier":"0","TestGroup":"…"}`). `product`/`category` are reserved and always win. |
 | `timeout`        | string            |          | Go duration, e.g. `"30m"`.                                                                    |
 | `include`        | string            |          | CEL env gate, e.g. `platform=="aws"`. Spec runs only when true.                              |
