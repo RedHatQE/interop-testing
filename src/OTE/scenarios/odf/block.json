@@ -1,0 +1,37 @@
+{
+  "scenarios": [
+    {
+      "name": "[sig--odf--block] block harness is wired",
+      "product": "odf",
+      "category": "odf--block",
+      "labels": [
+        "ODF-E2E",
+        "SMOKE"
+      ],
+      "lifecycle": "informing",
+      "command": [
+        "bash",
+        "${OTE__TS__DIR}/utils/check-harness.sh",
+        "odf-block"
+      ]
+    },
+    {
+      "name": "[sig--odf--block] RBD storage class is available",
+      "originalName": "[sig--odf--block] RBD PVC provisions and binds",
+      "product": "odf",
+      "category": "odf--block",
+      "labels": [
+        "ODF-E2E"
+      ],
+      "lifecycle": "informing",
+      "skipIfEnvUnset": [
+        "KUBECONFIG"
+      ],
+      "command": [
+        "bash",
+        "${OTE__TS__DIR}/utils/check-resource-exists.sh",
+        "sc ocs-storagecluster-ceph-rbd"
+      ]
+    }
+  ]
+}

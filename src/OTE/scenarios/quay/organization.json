@@ -1,0 +1,23 @@
+{
+  "scenarios": [
+    {
+      "name": "[sig--quay--organization] organization harness is wired",
+      "originalName": "[sig--quay--organization] create an organization",
+      "product": "quay",
+      "category": "quay--organization",
+      "labels": [
+        "OPP",
+        "QUAY-E2E"
+      ],
+      "lifecycle": "informing",
+      "skipIfEnvUnset": [
+        "QUAY_URL"
+      ],
+      "command": [
+        "bash",
+        "${OTE__TS__DIR}/utils/check-harness.sh",
+        "quay-organization"
+      ]
+    }
+  ]
+}

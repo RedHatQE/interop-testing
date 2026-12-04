@@ -1,0 +1,40 @@
+{
+  "scenarios": [
+    {
+      "name": "[sig--odf--file] CephFS storage class is available",
+      "originalName": "[sig--odf--file] CephFS PVC provisions and binds",
+      "product": "odf",
+      "category": "odf--file",
+      "labels": [
+        "ODF-E2E"
+      ],
+      "lifecycle": "informing",
+      "skipIfEnvUnset": [
+        "KUBECONFIG"
+      ],
+      "command": [
+        "bash",
+        "${OTE__TS__DIR}/utils/check-resource-exists.sh",
+        "sc ocs-storagecluster-cephfs"
+      ]
+    },
+    {
+      "name": "[sig--odf--file] CephFS harness is wired",
+      "originalName": "[sig--odf--file] CephFS supports ReadWriteMany",
+      "product": "odf",
+      "category": "odf--file",
+      "labels": [
+        "ODF-E2E"
+      ],
+      "lifecycle": "informing",
+      "skipIfEnvUnset": [
+        "KUBECONFIG"
+      ],
+      "command": [
+        "bash",
+        "${OTE__TS__DIR}/utils/check-harness.sh",
+        "odf-file"
+      ]
+    }
+  ]
+}

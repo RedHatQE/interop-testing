@@ -1,0 +1,37 @@
+{
+  "scenarios": [
+    {
+      "name": "[sig--acm--gre] ACM GRE harness is wired",
+      "product": "acm",
+      "category": "acm--gre",
+      "labels": [
+        "OPP",
+        "SMOKE"
+      ],
+      "lifecycle": "informing",
+      "command": [
+        "bash",
+        "${OTE__TS__DIR}/utils/check-harness.sh",
+        "acm-gre"
+      ]
+    },
+    {
+      "name": "[sig--acm--gre] GRE reporting harness is wired",
+      "originalName": "[sig--acm--gre] ACM GRE reporting is enabled",
+      "product": "acm",
+      "category": "acm--gre",
+      "labels": [
+        "OPP"
+      ],
+      "lifecycle": "informing",
+      "skipIfEnvUnset": [
+        "KUBECONFIG"
+      ],
+      "command": [
+        "bash",
+        "${OTE__TS__DIR}/utils/check-harness.sh",
+        "acm-gre"
+      ]
+    }
+  ]
+}

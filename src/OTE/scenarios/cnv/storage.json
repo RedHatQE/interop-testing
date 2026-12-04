@@ -1,0 +1,37 @@
+{
+  "scenarios": [
+    {
+      "name": "[sig--cnv--storage] storage harness is wired",
+      "product": "cnv",
+      "category": "cnv--storage",
+      "labels": [
+        "CNV-E2E",
+        "SMOKE"
+      ],
+      "lifecycle": "informing",
+      "command": [
+        "bash",
+        "${OTE__TS__DIR}/utils/check-harness.sh",
+        "cnv-storage"
+      ]
+    },
+    {
+      "name": "[sig--cnv--storage] DataVolume CRD is installed",
+      "originalName": "[sig--cnv--storage] a DataVolume imports and binds",
+      "product": "cnv",
+      "category": "cnv--storage",
+      "labels": [
+        "CNV-E2E"
+      ],
+      "lifecycle": "informing",
+      "skipIfEnvUnset": [
+        "KUBECONFIG"
+      ],
+      "command": [
+        "bash",
+        "${OTE__TS__DIR}/utils/check-crd-exists.sh",
+        "datavolumes.cdi.kubevirt.io"
+      ]
+    }
+  ]
+}

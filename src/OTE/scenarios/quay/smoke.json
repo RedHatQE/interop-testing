@@ -1,0 +1,25 @@
+{
+  "scenarios": [
+    {
+      "name": "[sig--quay--smoke] Quay registry integration with ACS and ODF",
+      "product": "quay",
+      "category": "quay--smoke",
+      "labels": [
+        "OPP",
+        "SMOKE"
+      ],
+      "lifecycle": "blocking",
+      "skipIfEnvUnset": [
+        "KUBECONFIG"
+      ],
+      "workDir": "${OTE__TS__DIR}/quay/smoke/acs-odf/registry",
+      "command": [
+        "bash",
+        "ote.sh"
+      ],
+      "tags": {
+        "TestGroup": "smoke/acs-odf/registry"
+      }
+    }
+  ]
+}

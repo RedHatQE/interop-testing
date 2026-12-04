@@ -1,0 +1,62 @@
+{
+  "scenarios": [
+    {
+      "name": "[sig--acm--policy-set] policy-set harness is wired",
+      "product": "acm",
+      "category": "acm--policy-set",
+      "labels": [
+        "OPP",
+        "SMOKE"
+      ],
+      "lifecycle": "informing",
+      "command": [
+        "bash",
+        "${OTE__TS__DIR}/utils/check-harness.sh",
+        "acm-policy-set"
+      ],
+      "tags": {
+        "TestGroup": "policy-set/opp-bundle/deployment"
+      }
+    },
+    {
+      "name": "[sig--acm--policy-set] PolicySet applies grouped policies",
+      "product": "acm",
+      "category": "acm--policy-set",
+      "labels": [
+        "OPP"
+      ],
+      "lifecycle": "blocking",
+      "skipIfEnvUnset": [
+        "KUBECONFIG"
+      ],
+      "workDir": "${OTE__TS__DIR}/acm/policy-set/opp-bundle/deployment",
+      "command": [
+        "bash",
+        "ote.sh"
+      ],
+      "tags": {
+        "TestGroup": "policy-set/opp-bundle/deployment"
+      }
+    },
+    {
+      "name": "[sig--acm--policy-set] Security scan of container images in ACS app deployment",
+      "product": "acm",
+      "category": "acm--policy-set",
+      "labels": [
+        "OPP"
+      ],
+      "lifecycle": "blocking",
+      "skipIfEnvUnset": [
+        "KUBECONFIG"
+      ],
+      "workDir": "${OTE__TS__DIR}/acm/policy-set/security-scan/ctr-img/acs/app-deployment",
+      "command": [
+        "bash",
+        "ote.sh"
+      ],
+      "tags": {
+        "TestGroup": "policy-set/security-scan/ctr-img/acs/app-deployment"
+      }
+    }
+  ]
+}

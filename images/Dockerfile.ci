@@ -1,0 +1,75 @@
+FROM registry.access.redhat.com/ubi9/go-toolset:1.23 AS builder
+
+# Copy source code (build context: repository root, so src/OTE is copied
+# from its repository path)
+USER 0
+WORKDIR /opt/app-root/src
+COPY --chown=1001:0 src/OTE .
+
+# Build the ote--interop binary (already in OTE root from the copy above)
+USER 1001
+
+# Build with FIPS exemption (test binary only)
+# Disable VCS stamping to avoid git ownership issues in container
+RUN GO_COMPLIANCE_POLICY="exempt_all" go build \
+    -buildvcs=false \
+    -ldflags "-X 'github.com/openshift-eng/openshift-tests-extension/pkg/version.CommitFromGit=container-build' \
+              -X 'github.com/openshift-eng/openshift-tests-extension/pkg/version.BuildDate=$(date -u +%Y-%m-%dT%H:%M:%SZ)' \
+              -X 'github.com/openshift-eng/openshift-tests-extension/pkg/version.GitTreeState=clean'" \
+    -o ote--interop \
+    ./cmd/ote--interop/...
+
+# Runtime image
+FROM registry.access.redhat.com/ubi9/ubi-minimal:9.6
+
+# Install required tools and create OTE directory.  oc and yq are pinned,
+# checksum-verified downloads selected by architecture, and python3 and jq
+# come from the distribution repositories.
+RUN <<EOF
+set -euxo pipefail
+shopt -s inherit_errexit
+microdnf install -y bash gzip tar git curl-minimal python3 jq
+microdnf clean all
+arch="$(uname -m)"
+case "${arch}" in
+  x86_64)
+    oc_asset="openshift-client-linux-amd64-rhel9-4.22.24.tar.gz"
+    oc_sha="b7144f6c7a73eaecf31279baeda31acf82afa1785b967e08f6857cc5cefbe4de"
+    yq_asset="yq_linux_amd64"
+    yq_sha="a2c097180dd884a8d50c956ee16a9cec070f30a7947cf4ebf87d5f36213e9ed7"
+    ;;
+  aarch64)
+    oc_asset="openshift-client-linux-arm64-rhel9-4.22.24.tar.gz"
+    oc_sha="7c75698fc4fcc6cd3c26da2022a38555771300378b96ff78ebd77fa97e374b51"
+    yq_asset="yq_linux_arm64"
+    yq_sha="0e7e1524f68d91b3ff9b089872d185940ab0fa020a5a9052046ef10547023156"
+    ;;
+  *)
+    echo "unsupported architecture: ${arch}" >&2
+    exit 1
+    ;;
+esac
+curl -fsSL -o /tmp/oc.tgz "https://mirror.openshift.com/pub/openshift-v4/clients/ocp/4.22.24/${oc_asset}"
+echo "${oc_sha}  /tmp/oc.tgz" | sha256sum -c -
+tar -C /usr/local/bin -xzf /tmp/oc.tgz oc
+rm -f /tmp/oc.tgz
+curl -fsSL -o /tmp/yq "https://github.com/mikefarah/yq/releases/download/v4.44.3/${yq_asset}"
+echo "${yq_sha}  /tmp/yq" | sha256sum -c -
+install -m 0755 /tmp/yq /usr/local/bin/yq
+rm -f /tmp/yq
+mkdir -p /home/ote/bin
+EOF
+
+# Copy binary and test-suites from builder stage
+COPY --from=builder /opt/app-root/src/ote--interop /home/ote/bin/ote--interop
+COPY --from=builder /opt/app-root/src/test-suites /home/ote/test-suites
+
+# Set environment variables
+ENV PATH="/home/ote/bin:${PATH}"
+ENV OTE__TS__DIR=/home/ote/test-suites
+
+# Set working directory
+WORKDIR /home/ote
+
+# Run as non-root user
+USER 1001

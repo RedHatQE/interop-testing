@@ -1,0 +1,38 @@
+{
+  "scenarios": [
+    {
+      "name": "[sig--acm--lifecycle] lifecycle harness is wired",
+      "product": "acm",
+      "category": "acm--lifecycle",
+      "labels": [
+        "OPP",
+        "SMOKE"
+      ],
+      "lifecycle": "informing",
+      "command": [
+        "bash",
+        "${OTE__TS__DIR}/utils/check-harness.sh",
+        "acm-lifecycle"
+      ]
+    },
+    {
+      "name": "[sig--acm--lifecycle] a managed cluster exists",
+      "originalName": "[sig--acm--lifecycle] managed cluster create and destroy",
+      "product": "acm",
+      "category": "acm--lifecycle",
+      "labels": [
+        "OPP"
+      ],
+      "lifecycle": "informing",
+      "timeout": "30m",
+      "skipIfEnvUnset": [
+        "KUBECONFIG"
+      ],
+      "command": [
+        "bash",
+        "${OTE__TS__DIR}/utils/check-resource-exists.sh",
+        "managedclusters -o name"
+      ]
+    }
+  ]
+}

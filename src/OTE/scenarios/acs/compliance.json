@@ -1,0 +1,37 @@
+{
+  "scenarios": [
+    {
+      "name": "[sig--acs--compliance] compliance harness is wired",
+      "product": "acs",
+      "category": "acs--compliance",
+      "labels": [
+        "ACS-E2E",
+        "SMOKE"
+      ],
+      "lifecycle": "informing",
+      "command": [
+        "bash",
+        "${OTE__TS__DIR}/utils/check-harness.sh",
+        "acs-compliance"
+      ]
+    },
+    {
+      "name": "[sig--acs--compliance] compliance scan harness is wired",
+      "originalName": "[sig--acs--compliance] compliance scan produces results",
+      "product": "acs",
+      "category": "acs--compliance",
+      "labels": [
+        "ACS-E2E"
+      ],
+      "lifecycle": "informing",
+      "skipIfEnvUnset": [
+        "ROX_ENDPOINT"
+      ],
+      "command": [
+        "bash",
+        "${OTE__TS__DIR}/utils/check-harness.sh",
+        "acs-compliance"
+      ]
+    }
+  ]
+}

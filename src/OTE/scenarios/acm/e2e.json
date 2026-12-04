@@ -1,0 +1,55 @@
+{
+  "scenarios": [
+    {
+      "name": "[sig--acm--e2e] ACM e2e harness is wired",
+      "product": "acm",
+      "category": "acm--e2e",
+      "labels": [
+        "OPP",
+        "SMOKE"
+      ],
+      "lifecycle": "informing",
+      "command": [
+        "bash",
+        "${OTE__TS__DIR}/utils/check-harness.sh",
+        "acm-e2e"
+      ]
+    },
+    {
+      "name": "[sig--acm--e2e] a managed cluster exists",
+      "originalName": "[sig--acm--e2e] ACM managed cluster import workflow succeeds",
+      "product": "acm",
+      "category": "acm--e2e",
+      "labels": [
+        "OPP"
+      ],
+      "lifecycle": "informing",
+      "skipIfEnvUnset": [
+        "KUBECONFIG"
+      ],
+      "command": [
+        "bash",
+        "${OTE__TS__DIR}/utils/check-resource-exists.sh",
+        "managedclusters -o name"
+      ]
+    },
+    {
+      "name": "[sig--acm--e2e] the KubeVirt operator is installed",
+      "originalName": "[sig--acm--e2e] ACM imports a cluster running OpenShift Virtualization",
+      "product": "acm",
+      "category": "acm--e2e",
+      "labels": [
+        "ACM-VIRT"
+      ],
+      "lifecycle": "informing",
+      "skipIfEnvUnset": [
+        "KUBECONFIG"
+      ],
+      "command": [
+        "bash",
+        "${OTE__TS__DIR}/utils/check-csv-exists.sh",
+        "kubevirt"
+      ]
+    }
+  ]
+}

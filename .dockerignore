@@ -1,0 +1,25 @@
+# Docker build ignore rules for the repository-root build context
+# (docker build -f images/Dockerfile.ci .).  Docker reads this file
+# from the context root; the entries are adjusted to that context.
+
+# Build artifacts
+src/OTE/ote--interop
+src/OTE/*.test
+src/OTE/*.out
+
+# Test results
+src/OTE/junit_*.xml
+
+# Git
+.git/
+.gitignore
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
