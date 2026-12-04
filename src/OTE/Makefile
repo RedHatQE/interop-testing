@@ -25,9 +25,11 @@ build:
 	# policies for this compile); do not set it globally.
 	GO_COMPLIANCE_POLICY="exempt_all" go build -ldflags "$(LDFLAGS)" -o $(BINARY) ./cmd/ote--interop/...
 
-# Unit tests (adapter: timeouts, TERM traps, skip exit code, expansion).
+# Unit tests (adapter: timeouts, TERM traps, skip exit code, expansion) plus
+# the regression test for the sourced test-suite shell library.
 test:
 	go test ./...
+	bash test-suites/utils/roll-deployment-to-digest.test.sh
 
 # Cluster-facing smoke: runs a real suite against the current kubeconfig.
 test-suite: build

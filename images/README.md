@@ -14,12 +14,16 @@ docker build -f images/Dockerfile.ci -t ote-interop:latest .
 
 ### Run
 
+The image has no ENTRYPOINT, so CI shells can drive it directly; every
+invocation names the `ote--interop` binary explicitly (it is on PATH at
+`/home/ote/bin/ote--interop`):
+
 ```bash
 # List components
-docker run --rm ote-interop:latest list components
+docker run --rm ote-interop:latest ote--interop list components
 
 # List tests
-docker run --rm ote-interop:latest list tests --output names
+docker run --rm ote-interop:latest ote--interop list tests --output names
 
 # Run with kubeconfig (mount volume).  The image runs as UID 1001, and a
 # kubeconfig owned by the invoking user with mode 0600 is not readable by
@@ -28,7 +32,7 @@ docker run --rm \
   --user "$(id -u):$(id -g)" \
   -v ~/.kube/config:/tmp/kubeconfig:ro \
   -e KUBECONFIG=/tmp/kubeconfig \
-  ote-interop:latest run-suite preset//acm//opp
+  ote-interop:latest ote--interop run-suite preset//acm//opp
 ```
 
 ### Image Contents

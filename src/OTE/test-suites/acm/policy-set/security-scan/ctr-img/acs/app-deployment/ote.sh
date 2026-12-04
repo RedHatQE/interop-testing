@@ -466,91 +466,28 @@ sys.stdout.write('\n'.join(sorted(digests)))
             selectedBuildDigest="$(printf '%s' "${selectedBuildDigest}" | grep -o 'sha256:[0-9a-f]\{64\}' || echo "${selectedBuildDigest}")"
         fi
         if [[ -n "${selectedBuildDigest}" && "${deployedImageDigest}" != "${selectedBuildDigest}" ]]; then
-            : "Selected build ${latestBuildName} output digest ${selectedBuildDigest} does not match running digest ${deployedImageDigest}; waiting for deployment to roll to selected build"
+            # The fixture Deployment pins a floating tag with no
+            # image-change trigger (gparvin/grc-demo httpd-example), so a
+            # completed rebuild never replaces the running pod on its own:
+            # waiting for a rollout that nothing initiates only burns the
+            # budget.  The deployment is rolled to the selected build's
+            # digest explicitly, and the ready pods are then verified to run
+            # that digest.
+            : "Selected build ${latestBuildName} output digest ${selectedBuildDigest} does not match running digest ${deployedImageDigest}; rolling the deployment to the selected build digest"
             typeset -i buildToDeployWaitSeconds=120
-            typeset -i buildToDeployDeadline=$(( $(date +%s) + buildToDeployWaitSeconds ))
-            while (( $(date +%s) < buildToDeployDeadline )); do
-                typeset -i _buildToDeployRemaining=$(( buildToDeployDeadline - $(date +%s) ))
-                if (( _buildToDeployRemaining <= 0 )); then
-                    break
-                fi
-                typeset -i _buildToDeploySleep=5
-                (( _buildToDeploySleep > _buildToDeployRemaining )) && _buildToDeploySleep="${_buildToDeployRemaining}"
-                sleep "${_buildToDeploySleep}"
-                _buildToDeployRemaining=$(( buildToDeployDeadline - $(date +%s) ))
-                if (( _buildToDeployRemaining <= 0 )); then
-                    break
-                fi
-                typeset -i _buildToDeployRequestTimeout=60
-                (( _buildToDeployRequestTimeout > _buildToDeployRemaining )) && _buildToDeployRequestTimeout="${_buildToDeployRemaining}"
-                typeset retryOut=""
-                typeset retryImageRef=""
-                # The digest and the image reference come from this one pods
-                # snapshot, so the pair cannot mix two deployment revisions.
-                retryOut="$(oc get pods -n e2e-opp -l "${podSelector}" --request-timeout="${_buildToDeployRequestTimeout}s" -o json | python3 -c "
-import json, re, sys
-application = sys.argv[1] if len(sys.argv) > 1 else ''
-try:
-    items = (json.load(sys.stdin).get('items') or [])
-except Exception:
-    sys.exit(1)
-digests = set()
-images = set()
-for pod in items:
-    if (pod.get('metadata') or {}).get('deletionTimestamp'):
-        continue
-    status = pod.get('status') or {}
-    if status.get('phase') != 'Running':
-        continue
-    for containerStatus in status.get('containerStatuses') or []:
-        if application and containerStatus.get('name') != application:
-            continue
-        match = re.search(r'sha256:[0-9a-f]{64}', containerStatus.get('imageID') or '')
-        if match:
-            digests.add(match.group(0))
-            images.add(containerStatus.get('image') or '')
-image = next(iter(images)) if len(images) == 1 else ''
-sys.stdout.write('\n'.join(sorted(digests)))
-sys.stdout.write('\n@@REF@@\n')
-sys.stdout.write(image)
-" "${appContainer}")" || retryOut=""
-                retryDigestList="$(printf '%s\n' "${retryOut%%@@REF@@*}" | sed '/^$/d')"
-                retryImageRef="$(printf '%s\n' "${retryOut##*@@REF@@}" | sed '/^$/d')"
-                if (( $(date +%s) >= buildToDeployDeadline )); then
-                    break
-                fi
-                typeset -i retryDigestCount=0
-                retryDigestCount=$(printf '%s\n' "${retryDigestList}" | sed '/^$/d' | wc -l)
-                if (( retryDigestCount == 1 )); then
-                    if (( $(date +%s) >= buildToDeployDeadline )); then
-                        break
-                    fi
-                    deployedImageDigest="${retryDigestList}"
-                    if [[ "${deployedImageDigest}" == "${selectedBuildDigest}" ]]; then
-                        break
-                    fi
-                fi
-            done
-            if [[ "${deployedImageDigest}" == "${selectedBuildDigest}" ]]; then
-                if [[ -z "${retryImageRef}" ]]; then
-                    case1FailureMsg="Could not read a consistent image reference for the pods running build ${latestBuildName} digest ${selectedBuildDigest}"
-                    printf '%s\n' "ERROR: ${case1FailureMsg}" >&2
-                    return 1
-                fi
-                deployedImage="${retryImageRef}"
-                typeset -i _retryRolloutRc=0
-                oc rollout status deployment/httpd-example -n e2e-opp --timeout=60s 1>/dev/null || _retryRolloutRc=$?
-                if (( _retryRolloutRc != 0 )); then
-                    case1FailureMsg="Deployment e2e-opp/httpd-example did not complete its rollout after rolling to build ${latestBuildName} digest ${selectedBuildDigest} within 60s (oc rollout status exited ${_retryRolloutRc})"
-                    printf '%s\n' "ERROR: ${case1FailureMsg}" >&2
-                    return 1
-                fi
-            fi
-            if [[ "${deployedImageDigest}" != "${selectedBuildDigest}" ]]; then
-                case1FailureMsg="Deployment e2e-opp/httpd-example still runs digest ${deployedImageDigest} but selected build ${latestBuildName} output digest is ${selectedBuildDigest}; the deployment did not roll to the selected build within ${buildToDeployWaitSeconds}s"
+            typeset -i rollRc=0
+            RollDeploymentToDigest e2e-opp httpd-example "${selectedBuildDigest}" "${buildToDeployWaitSeconds}" || rollRc=$?
+            if (( rollRc != 0 )); then
+                case1FailureMsg="${rollFailureMsg:-Rolling deployment e2e-opp/httpd-example to the selected build digest ${selectedBuildDigest} failed}"
                 printf '%s\n' "ERROR: ${case1FailureMsg}" >&2
                 return 1
             fi
+            # The helper rolled the deployment to the selected digest, waited
+            # for the rollout to complete and verified the ready pods: the
+            # digest and the image reference it returns come from one pods
+            # snapshot, so the pair cannot mix two deployment revisions.
+            deployedImageDigest="${ROLLED_DIGEST}"
+            deployedImage="${ROLLED_IMAGE}"
         fi
     fi
 
@@ -1004,6 +941,29 @@ trap '{(
     rm -rf "${policyCollectionDir:-}"
     true
 )}' EXIT
+
+# Roll-to-digest helper for the build-to-deployment correspondence check in
+# RunTestCase1, sourced (not executed) so the regression test in utils/ can
+# exercise the same function against a mock oc.  Located the same way as the
+# vendored helper above, by walking up from this script to the test-suites
+# root.  The EXIT trap is already installed, so the failure path below still
+# produces the JUnit report.
+typeset _utilsDir=''
+_utilsDir="${_scriptDir}"
+while [[ -n "${_utilsDir}" && ! -f "${_utilsDir}/utils/roll-deployment-to-digest.sh" ]]; do
+    [[ "${_utilsDir}" == "/" ]] && { _utilsDir=''; break; }
+    _utilsDir="$(dirname "${_utilsDir}")"
+done
+if [[ -n "${_utilsDir}" ]]; then
+    source "${_utilsDir}/utils/roll-deployment-to-digest.sh"
+else
+    printf '%s\n' "ERROR: utils/roll-deployment-to-digest.sh not found beside the test-suites root; the deployment correspondence check cannot run" >&2
+    for test in "${allTestCasesArr[@]}"; do
+        testStatus["${test}"]="failed"
+        testFailureMsg["${test}"]="roll-deployment-to-digest.sh not found; the deployment correspondence check cannot run"
+    done
+    exit 1
+fi
 
 ################################################################################
 # Pre-flight Checks
