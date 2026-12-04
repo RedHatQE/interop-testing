@@ -207,12 +207,13 @@ _propagate_junit () {
     true
 }
 
-# Load the ExitTrap library for JUnit XML post-processing.  The vendored,
-# reviewed copy next to the test-suites root is preferred (see
-# test-suites/vendor/README.md); the pinned-commit download is only a fallback
-# for layouts without the vendor directory.  The pin exists because this code
-# runs in a shell with cluster credentials: an unreviewed push to the
-# library's main branch must not change this step's behavior.
+# Load the ExitTrap library for JUnit XML post-processing from the vendored,
+# reviewed copy next to the test-suites root (see
+# test-suites/vendor/README.md); when the vendor directory is absent the
+# post-processing is skipped with a warning.  The vendored and pinned copy
+# exists because this code runs in a shell with cluster credentials: an
+# unreviewed push to the library's main branch must not change this step's
+# behavior.
 typeset _exitTrapVendorDir=''
 typeset _exitTrapScriptDir=''
 _exitTrapScriptDir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

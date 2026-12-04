@@ -12,6 +12,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/openshift-eng/openshift-tests-extension/pkg/cmd"
 	e "github.com/openshift-eng/openshift-tests-extension/pkg/extension"
@@ -89,6 +90,27 @@ var products = []product{
 	},
 }
 
+// suiteNameComponentErr reports why value cannot be used as a suite-name
+// component, or nil when it can. Suite names are
+// <facet>//<component>//<component>..., so "//" is the reserved facet
+// separator: a component containing it would shift every facet after it and
+// silently change what a suite selects.
+func suiteNameComponentErr(field, value string) error {
+	if strings.Contains(value, "//") {
+		return fmt.Errorf("%s %q contains the reserved %q suite-name separator", field, value, "//")
+	}
+	return nil
+}
+
+// mustSuiteNameComponent aborts registration when value cannot be used as a
+// suite-name component, naming the offending field and value.
+func mustSuiteNameComponent(field, value string) {
+	if err := suiteNameComponentErr(field, value); err != nil {
+		fmt.Fprintf(os.Stderr, "invalid suite name component: %v\n", err)
+		os.Exit(1)
+	}
+}
+
 func main() {
 	specs, err := adapter.BuildSpecsByProductFS(scenarios.ScenarioFS)
 	if err != nil {
@@ -106,16 +128,13 @@ func main() {
 
 		ext := e.NewExtension(p.product, "layered-product", p.name)
 
-		// The "[sig--acm--e2e] ACM+Virt harness is wired" scenario was removed
-		// when the ACM catalog was corrected to its real test set; the OTE
-		// update command refuses silent removals, so the removal is recorded
-		// here explicitly.
-		if p.product == "acm" {
-			ext.IgnoreObsoleteTests("[sig--acm--e2e] ACM+Virt harness is wired")
-		}
+		// A suite name is <facet>//<component>//..., so no component may
+		// itself contain "//": it would shift every facet after it.
+		mustSuiteNameComponent("product id", p.product)
 
 		// Register curated preset suites with automatic `preset//<lp>//` prefix.
 		for _, s := range p.presets {
+			mustSuiteNameComponent("preset suite name", s.name)
 			var qualifiers []string
 			for _, q := range s.qualifiers {
 				// Wrap each qualifier with product scope
@@ -139,6 +158,8 @@ func main() {
 				if v == "" {
 					continue
 				}
+				mustSuiteNameComponent("tag key", k)
+				mustSuiteNameComponent("tag value", v)
 				sName := fmt.Sprintf("tag//%s//%s//%s", p.product, k, v)
 				if !seenSuites[sName] {
 					seenSuites[sName] = true
@@ -154,6 +175,7 @@ func main() {
 			// Label: label//<labelStrings>
 			// spec.Labels is a sets.Set[string] (map[string]struct{}), so range over keys only
 			for lbl := range spec.Labels {
+				mustSuiteNameComponent("label", lbl)
 				sName := fmt.Sprintf("label//%s", lbl)
 				if !seenSuites[sName] {
 					seenSuites[sName] = true
@@ -170,9 +192,8 @@ func main() {
 	}
 
 	// A scenario whose "product" matches no registered entry would never
-	// reach any extension: it silently disappears from the catalog and from
-	// the update snapshots (a typo like "quya" reads as a missing product).
-	// Fail at startup instead.
+	// reach any extension: it silently disappears from the catalog (a typo
+	// like "quya" reads as a missing product). Fail at startup instead.
 	registered := map[string]bool{}
 	for _, p := range products {
 		registered[p.product] = true

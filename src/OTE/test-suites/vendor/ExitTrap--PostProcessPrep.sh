@@ -1,7 +1,8 @@
 #!/bin/bash
 # VENDORED COPY (see vendor/README.md in this repository): this file is
 # loaded with `source`, not eval'd from a remote URL, so BASH_SOURCE[0]
-# names this file and the sibling EnsureReqs.sh resolves correctly.
+# names this file.  EnsureReqs.sh is not vendored; the body loads it from
+# the library repository at a pinned commit.
 function ExitTrap--PostProcessPrep () {(
 ################################################################################
 #   Exit Trap for CI Operator Step that executes the actual Test Cases.
@@ -48,12 +49,24 @@ function ExitTrap--PostProcessPrep () {(
     typeset resultFile=''
     typeset -a xmlFiles=()
 
-    # Ensure requirements are met.  LOCAL VENDORED COPY (pinned, see
-    # vendor/README.md in this repository): the upstream helper downloads
-    # EnsureReqs.sh from a moving branch, which would run unreviewed code;
-    # this vendored file loads the sibling vendored EnsureReqs.sh instead.
-    # shellcheck source=./EnsureReqs.sh
-    source "$(dirname "${BASH_SOURCE[0]}")/EnsureReqs.sh"; EnsureReqs yq
+    # Ensure requirements are met.  EnsureReqs.sh is not vendored (see
+    # vendor/README.md in this repository): it is loaded from the library
+    # repository at a pinned, reviewed commit, following the library's
+    # documented usage.  The fetch is guarded: a failure returns from this
+    # helper instead of continuing without the tools it needs.  The pin
+    # keeps this credential-holding shell off the library's moving branch.
+    typeset -a _fURL=()
+    type -t wget 1>/dev/null && _fURL=(wget -nv -O-) || _fURL=(curl -fsSL)
+    typeset _ensureReqsSrc=''
+    _ensureReqsSrc="$(
+        "${_fURL[@]}" \
+https://raw.githubusercontent.com/RedHatQE/OpenShift-LP-QE--Tools/f63f1f606b1d76f6ef2a3e78b4ec1ad7362d4fac/libs/bash/common/EnsureReqs.sh
+    )" || {
+        echo 'WARNING: could not load EnsureReqs.sh from the library repository' >&2
+        return 1
+    }
+    eval "${_ensureReqsSrc}"
+    EnsureReqs yq
 
     typeset destPath="${ARTIFACT_DIR}/${mergedFN}"
     typeset destCanonical=""

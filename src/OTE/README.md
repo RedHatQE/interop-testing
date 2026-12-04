@@ -401,8 +401,11 @@ items from the `chaos-tests-extension` reference are not done yet:
 
 - [x] **Published OTE pin** — `go.mod` pins a published
       `openshift-eng/openshift-tests-extension` version (no local `replace`).
-- [x] **`update` snapshots** — the generated
-      `.openshift-tests-extension/*.json` integrity guards are committed.
+- [ ] **`update` snapshots** — not adopted: no `ote update` build check and
+      no checked-in `.openshift-tests-extension/*.json` snapshots. Retiring a
+      test must not require hard-coding its name in the runner; catalog
+      integrity is covered by the startup product check and by listing the
+      tests of the suite a CI job runs.
 - [ ] **Real runners** — the Quay/ACS/ODF registry, ACM policy-set deployment
       and ACS app-deployment scenarios run real `ote.sh` scripts; the
       remaining `command`s are placeholders (`echo`/sample `oc`/`pnpm`/

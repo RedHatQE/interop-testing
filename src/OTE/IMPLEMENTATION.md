@@ -447,9 +447,11 @@ Relative to the `chaos-tests-extension` reference:
 
 - [x] Pin a published OTE version in `go.mod` (no local `replace`;
       CI-cloneable).
-- [x] Generate and commit `update` snapshots
-      (`.openshift-tests-extension/*.json` integrity guards) via
-      `./ote--interop update`.
+- [ ] Adopt `ote update` snapshots — intentionally not adopted: no build
+      check and no checked-in `.openshift-tests-extension/*.json` guards,
+      because retiring a test from an accepted baseline would require
+      hard-coding its name in `main.go`. The startup product check and
+      `list tests` for the suite a CI job runs cover the verification needs.
 - [ ] Replace the remaining placeholder `command`s with real upstream runners
       (the Quay/ACS/ODF registry, ACM policy-set deployment and ACS
       app-deployment scenarios already run real `ote.sh` scripts).
