@@ -8,8 +8,8 @@ Production container image for the ote--interop binary.
 
 ```bash
 # From repository root (the build context is the repository root, so the
-# Dockerfile can copy src/OTE and stay under image/container)
-docker build -f image/container/Dockerfile.ci -t ote-interop:latest .
+# Dockerfile can copy src/OTE and stay under images)
+docker build -f images/Dockerfile.ci -t ote-interop:latest .
 ```
 
 ### Run
@@ -41,13 +41,13 @@ docker run --rm \
 
 The image is built in openshift/release via ci-operator.  The build context
 is the repository root: ci-operator stages `context_dir` and resolves
-`dockerfile_path` within it, so a `../../image/container/...` path outside
+`dockerfile_path` within it, so a `../../images/...` path outside
 the staged tree cannot build.
 
 ```yaml
 images:
 - context_dir: .
-  dockerfile_path: image/container/Dockerfile.ci
+  dockerfile_path: images/Dockerfile.ci
   to: ote-interop
 ```
 

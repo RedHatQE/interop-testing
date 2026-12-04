@@ -25,7 +25,7 @@ pin is a reviewed change like any other edit to this directory.
 
 `EnsureReqs.sh` installs missing tools from upstream release pages when they
 are not on `PATH`.  The scenario scripts only ever request `yq`, and the
-container image (`image/container/Dockerfile.ci`) ships a pinned `yq` copy
+container image (`images/Dockerfile.ci`) ships a pinned `yq` copy
 with checksum verification and `jq` from the distribution repositories (plus
 `python3` from the distribution repositories), so no download happens for
 the tools this repository uses.  The other tools `EnsureReqs.sh` knows about

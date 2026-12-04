@@ -410,7 +410,7 @@ items from the `chaos-tests-extension` reference are not done yet:
       and ACS app-deployment scenarios run real `ote.sh` scripts; the
       remaining `command`s are placeholders (`echo`/sample `oc`/`pnpm`/
       `roxctl`). Replace those with the real upstream invocations.
-- [x] **CI packaging** — `image/container/Dockerfile.ci` builds the image
+- [x] **CI packaging** — `images/Dockerfile.ci` builds the image
       from the repository-root context; the `openshift/release` ci-operator +
       Prow wiring is tracked separately.
 - [x] **`OWNERS`** per the external‑repo conventions.

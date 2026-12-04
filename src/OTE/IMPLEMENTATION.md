@@ -452,7 +452,7 @@ Relative to the `chaos-tests-extension` reference:
 - [ ] Replace the remaining placeholder `command`s with real upstream runners
       (the Quay/ACS/ODF registry, ACM policy-set deployment and ACS
       app-deployment scenarios already run real `ote.sh` scripts).
-- [x] CI packaging: `image/container/Dockerfile.ci` builds the image from the
+- [x] CI packaging: `images/Dockerfile.ci` builds the image from the
       repository-root context; the `openshift/release` ci-operator + Prow
       wiring is tracked separately.
 - [x] `OWNERS` per the external-repo conventions.
