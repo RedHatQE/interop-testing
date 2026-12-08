@@ -45,6 +45,24 @@ validate: build
 	./$(BINARY) list tests --component $(COMPONENT) --output names
 	@echo "==> list suites"
 	./$(BINARY) list suites --component $(COMPONENT)
+	@echo "==> cclm suite order"
+	@set -e; \
+	expected=$$(mktemp); actual=$$(mktemp); \
+	trap 'rm -f "$$expected" "$$actual"' EXIT; \
+	printf '%s\n' \
+		'[sig--acm--cclm-2spoke] Two-spoke execute' \
+		'[sig--acm--cclm-2spoke] Two-spoke verify' \
+		'[sig--acm--cclm-2spoke] Two-spoke execute return' \
+		'[sig--acm--cclm-2spoke] Two-spoke verify return' > "$$expected"; \
+	./$(BINARY) list tests --component $(COMPONENT) --suite preset//acm//cclm--2spoke --output names > "$$actual"; \
+	diff -u "$$expected" "$$actual"; \
+	printf '%s\n' \
+		'[sig--acm--cclm-hub-spoke] Hub-spoke execute' \
+		'[sig--acm--cclm-hub-spoke] Hub-spoke verify' \
+		'[sig--acm--cclm-hub-spoke] Hub-spoke execute return' \
+		'[sig--acm--cclm-hub-spoke] Hub-spoke verify return' > "$$expected"; \
+	./$(BINARY) list tests --component $(COMPONENT) --suite preset//acm//cclm--hub-spoke --output names > "$$actual"; \
+	diff -u "$$expected" "$$actual"
 	@echo "==> Validation passed."
 
 clean:

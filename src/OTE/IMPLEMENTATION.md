@@ -8,7 +8,7 @@ architecture with a generic exec adapter (no Ginkgo).
 - **Module:** `github.com/RedHatQE/interop-testing/src/OTE`
 - **Binary / project root:** `ote--interop` / `src/OTE/`
 - **Go:** 1.23+ · **OTE framework:** `github.com/openshift-eng/openshift-tests-extension`
-- **Totals:** 5 components · **44 tests** · **47 suites**
+- **Totals:** 5 components · **55 tests** · **64 suites**
 
 > Companion doc: `README.md` (quick‑start oriented). This file is the deep
 > implementation reference and the current source‑of‑truth catalog snapshot.
@@ -59,12 +59,13 @@ src/OTE/                                   # PROJECT ROOT (go.mod)
 │       └── adapter.go                     # generic exec adapter
 ├── scenarios/                        # embedded test catalogs (drives the binary)
 │   ├── embed.go                       # //go:embed acm acs cnv odf quay
-│   ├── acm/    # 16 scenarios, one <testArea>.json per area (e2e, gre, lifecycle, policy, policy-set, upgrade)
+│   ├── acm/    # 25 scenarios, one <testArea>.json per area (cclm, cnv, e2e, gre, hub, lifecycle, policy, policy-set, storage, upgrade)
 │   ├── quay/   # 8  (organization, repository, robot, smoke)
 │   ├── acs/    # 8  (admission, compliance, network, vulnerability)
 │   ├── odf/    # 9  (block, cephhealth, file, object)
 │   └── cnv/    # 7  (migration, network, storage, vm)
 └── test-suites/                      # per-product runner assets, exec'd by scenarios via ${OTE__TS__DIR}
+    ├── acm/cclm/acm-virt-bundle/{execute,verify,execute--return,verify--return,hub-spoke,hub-spoke--verify,hub-spoke--return,hub-spoke--verify--return}/
     ├── acm/policy-set/opp-bundle/deployment/
     ├── acm/policy-set/security-scan/ctr-img/acs/app-deployment/
     ├── acs/   cnv/   odf/
@@ -86,7 +87,7 @@ component** (used when `--component` is omitted). All others require
 
 | Component identifier (`--component`) | Dir | Tests | Suites | Upstream reference (modeled, not pulled) |
 |--------------------------------------|-----|-------|--------|------------------------------------------|
-| `acm:layered-product:interop-test` (default) | `scenarios/acm/` | 16 | 16 | ACM / `RedHatQE`; OPP upgrade commands script |
+| `acm:layered-product:interop-test` (default) | `scenarios/acm/` | 27 | 33 | ACM / `RedHatQE`; OPP upgrade commands script; ACM+Virt CCLM step scripts |
 | `quay:layered-product:interop-test` | `scenarios/quay/` | 8 | 10 | `quay/quay` web Playwright e2e |
 | `acs:layered-product:interop-test` | `scenarios/acs/` | 8 | 7 | `stackrox/stackrox` qa-tests-backend |
 | `odf:layered-product:interop-test` | `scenarios/odf/` | 9 | 7 | `red-hat-storage/ocs-ci` (pytest) |
@@ -171,7 +172,7 @@ Three independent axes; suites select across them.
 | Axis | Mechanism | Values seen in this binary | CEL form |
 |------|-----------|----------------------------|----------|
 | Functional area | **tag** `category` | `acm-policy`, `odf-block`, `cnv-vm`, … | `tags["category"] == "..."` |
-| Scenario / bundle | **label** | `OPP`, `ACM-VIRT`, plus product markers `QUAY-E2E`/`ACS-E2E`/`ODF-E2E`/`CNV-E2E` | `labels.exists(l, l=="OPP")` |
+| Scenario / bundle | **label** | `OPP`, `ACM-VIRT`, `CCLM-2SPOKE`, `CCLM-HUB-SPOKE`, `CCLM-PREFLIGHT`, plus product markers `QUAY-E2E`/`ACS-E2E`/`ODF-E2E`/`CNV-E2E` | `labels.exists(l, l=="OPP")` |
 | Depth | **label** | `SMOKE` | `labels.exists(l, l=="SMOKE")` |
 
 - **Tags** = key/value (dimensions with values).
@@ -181,7 +182,7 @@ Three independent axes; suites select across them.
   `source == "<component-id>"` guard so a suite only selects its own component's
   tests.
 - Combine axes with `&&` in one qualifier (e.g. `acm/policy-smoke`).
-
+- `preset//acm//cclm--2spoke`, `preset//acm//cclm--hub-spoke`, `label//CCLM-2SPOKE`, `label//CCLM-HUB-SPOKE`, `tag//acm//category//acm--cclm-2spoke`, and `tag//acm//category//acm--cclm-hub-spoke` set `Parallelism` to 1. On the pinned OTE runner (`openshift-tests-extension` @ `8782e72e5a1f`), `run-suite` sets `concurrency = min(max-concurrency, Parallelism)`, so `1` means a single worker. The scheduler keeps the filtered-spec queue in catalog order and always dispatches the first runnable entry; with one worker that is strict catalog order (2-spoke: execute → verify → execute--return → verify--return; hub-spoke: execute → verify → return → verify--return). CI invokes `ote--interop run-suite` (not a separate origin scheduler). Each leg also writes `${SHARED_DIR}/ote-cclm-<leg>.ok` and the next leg refuses to start unless that marker exists (defense in depth if order ever broke). Other suites leave parallelism at 0 (uncapped → default `--max-concurrency`). Cutover jobs use the CCLM presets (not `tag//acm//product//acm`); that product suite can still select CCLM legs under default concurrency.
 CEL variables: `source`, `name`, `originalName`, `labels` (list), `tags` (map),
 `codeLocations` (list).
 
@@ -195,14 +196,33 @@ label axis is auto-discovered from the loaded scenarios at runtime as
 `tag//<product>//<key>//<value>` and `label//<name>`. Pass these names to
 `--suite` / `run-suite`.
 
-### ACM — `acm:layered-product:interop-test` (16 suites, 16 tests)
+### ACM — `acm:layered-product:interop-test` (33 suites, 27 tests)
 | Suite | Qualifier |
 |-------|-----------|
 | `label//ACM-VIRT` | `labels.exists(l, l=="ACM-VIRT")` |
 | `label//OPP` | `labels.exists(l, l=="OPP")` |
 | `label//SMOKE` | `labels.exists(l, l=="SMOKE")` |
+| `label//CCLM-2SPOKE` | `labels.exists(l, l=="CCLM-2SPOKE")`; parallelism 1 |
+| `label//CCLM-HUB-SPOKE` | `labels.exists(l, l=="CCLM-HUB-SPOKE")`; parallelism 1 |
+| `label//CCLM-PREFLIGHT` | `labels.exists(l, l=="CCLM-PREFLIGHT")` |
+| `preset//acm//cclm--2spoke` | curated in `main.go`; parallelism 1; catalog order execute → verify → execute--return → verify--return |
+| `preset//acm//cclm--hub-spoke` | curated in `main.go`; parallelism 1; catalog order hub-spoke → hub-spoke--verify → hub-spoke--return → hub-spoke--verify--return |
 | `preset//acm//opp` | curated in `main.go` (product-scoped qualifier added at registration) |
 | `preset//acm//policy--smoke` | curated in `main.go` (product-scoped qualifier added at registration) |
+| `tag//acm//TestGroup//cclm/acm-virt-bundle/execute` | `"TestGroup" in tags && tags["TestGroup"] == "cclm/acm-virt-bundle/execute"` |
+| `tag//acm//TestGroup//cclm/acm-virt-bundle/execute--return` | `"TestGroup" in tags && tags["TestGroup"] == "cclm/acm-virt-bundle/execute--return"` |
+| `tag//acm//TestGroup//cclm/acm-virt-bundle/hub-spoke` | `"TestGroup" in tags && tags["TestGroup"] == "cclm/acm-virt-bundle/hub-spoke"` |
+| `tag//acm//TestGroup//cclm/acm-virt-bundle/hub-spoke--verify` | `"TestGroup" in tags && tags["TestGroup"] == "cclm/acm-virt-bundle/hub-spoke--verify"` |
+| `tag//acm//TestGroup//cclm/acm-virt-bundle/hub-spoke--return` | `"TestGroup" in tags && tags["TestGroup"] == "cclm/acm-virt-bundle/hub-spoke--return"` |
+| `tag//acm//TestGroup//cclm/acm-virt-bundle/hub-spoke--verify--return` | `"TestGroup" in tags && tags["TestGroup"] == "cclm/acm-virt-bundle/hub-spoke--verify--return"` |
+| `tag//acm//TestGroup//cclm/acm-virt-bundle/verify` | `"TestGroup" in tags && tags["TestGroup"] == "cclm/acm-virt-bundle/verify"` |
+| `tag//acm//TestGroup//cclm/acm-virt-bundle/verify--return` | `"TestGroup" in tags && tags["TestGroup"] == "cclm/acm-virt-bundle/verify--return"` |
+| `tag//acm//TestGroup//utils` | `"TestGroup" in tags && tags["TestGroup"] == "utils"` |
+| `tag//acm//category//acm--cclm-2spoke` | `tags["category"] == "acm--cclm-2spoke"`; parallelism 1 |
+| `tag//acm//category//acm--cclm-hub-spoke` | `tags["category"] == "acm--cclm-hub-spoke"`; parallelism 1 |
+| `tag//acm//category//acm--cnv` | `tags["category"] == "acm--cnv"` |
+| `tag//acm//category//acm--hub` | `tags["category"] == "acm--hub"` |
+| `tag//acm//category//acm--storage` | `tags["category"] == "acm--storage"` |
 | `tag//acm//TestGroup//policy-set/opp-bundle/deployment` | `"TestGroup" in tags && tags["TestGroup"] == "policy-set/opp-bundle/deployment"` |
 | `tag//acm//TestGroup//policy-set/security-scan/ctr-img/acs/app-deployment` | `"TestGroup" in tags && tags["TestGroup"] == "policy-set/security-scan/ctr-img/acs/app-deployment"` |
 | `tag//acm//category//acm--e2e` | `tags["category"] == "acm--e2e"` |
@@ -270,20 +290,30 @@ label axis is auto-discovered from the loaded scenarios at runtime as
 
 ---
 
-## 8. Full test catalog (current snapshot — 44 tests)
+## 8. Full test catalog (current snapshot — 55 tests)
 
 Format: `category | labels | name` (custom tags in trailing parentheses).
 Generated from `./ote--interop list tests` at this head. Real workflow tests
 (the `ote.sh` and playwright runners) are `blocking`; the harness-wiring and
 installation probes are `informing`.
 
-### ACM (16)
+### ACM (27)
 ```
+acm--cclm-2spoke	CCLM-2SPOKE	[sig--acm--cclm-2spoke] Two-spoke execute   (TestGroup=cclm/acm-virt-bundle/execute)
+acm--cclm-2spoke	CCLM-2SPOKE	[sig--acm--cclm-2spoke] Two-spoke verify   (TestGroup=cclm/acm-virt-bundle/verify)
+acm--cclm-2spoke	CCLM-2SPOKE	[sig--acm--cclm-2spoke] Two-spoke execute return   (TestGroup=cclm/acm-virt-bundle/execute--return)
+acm--cclm-2spoke	CCLM-2SPOKE	[sig--acm--cclm-2spoke] Two-spoke verify return   (TestGroup=cclm/acm-virt-bundle/verify--return)
+acm--cclm-hub-spoke	CCLM-HUB-SPOKE	[sig--acm--cclm-hub-spoke] Hub-spoke execute   (TestGroup=cclm/acm-virt-bundle/hub-spoke)
+acm--cclm-hub-spoke	CCLM-HUB-SPOKE	[sig--acm--cclm-hub-spoke] Hub-spoke verify   (TestGroup=cclm/acm-virt-bundle/hub-spoke--verify)
+acm--cclm-hub-spoke	CCLM-HUB-SPOKE	[sig--acm--cclm-hub-spoke] Hub-spoke execute return   (TestGroup=cclm/acm-virt-bundle/hub-spoke--return)
+acm--cclm-hub-spoke	CCLM-HUB-SPOKE	[sig--acm--cclm-hub-spoke] Hub-spoke verify return   (TestGroup=cclm/acm-virt-bundle/hub-spoke--verify--return)
+acm--cnv	CCLM-PREFLIGHT	[sig--acm--cnv] OpenShift Virtualization CSV is installed   (TestGroup=utils)
 acm--e2e	OPP,SMOKE	[sig--acm--e2e] ACM e2e harness is wired
 acm--e2e	OPP	[sig--acm--e2e] a managed cluster exists
 acm--e2e	ACM-VIRT	[sig--acm--e2e] the KubeVirt operator is installed
 acm--gre	OPP,SMOKE	[sig--acm--gre] ACM GRE harness is wired
 acm--gre	OPP	[sig--acm--gre] GRE reporting harness is wired
+acm--hub	CCLM-PREFLIGHT	[sig--acm--hub] MultiClusterHub is Running   (TestGroup=utils)
 acm--lifecycle	OPP,SMOKE	[sig--acm--lifecycle] lifecycle harness is wired
 acm--lifecycle	OPP	[sig--acm--lifecycle] a managed cluster exists
 acm--policy-set	OPP,SMOKE	[sig--acm--policy-set] policy-set harness is wired   (TestGroup=policy-set/opp-bundle/deployment)
@@ -292,7 +322,8 @@ acm--policy-set	OPP	[sig--acm--policy-set] Security scan of container images in 
 acm--policy	OPP,SMOKE	[sig--acm--policy] ACM policy harness is wired
 acm--policy	OPP	[sig--acm--policy] ACM governance policy framework is installed
 acm--policy	ACM-VIRT	[sig--acm--policy] VirtualMachine governance harness is wired
-acm--upgrade	OPP,SMOKE	[sig--acm--upgrade] ACM upgrade harness is wired   (owner=interop-qe,tier=0)
+acm--storage	CCLM-PREFLIGHT	[sig--acm--storage] StorageCluster is Ready   (TestGroup=utils)
+acm--upgrade	OPP,SMOKE	[sig--acm--upgrade] ACM upgrade harness is wired   (owner=interop-qe, tier=0)
 acm--upgrade	OPP	[sig--acm--upgrade] ACM subscription has a channel set
 acm--upgrade	OPP	[sig--acm--upgrade] MultiClusterHub status phase is Running
 ```
@@ -340,6 +371,7 @@ cnv--storage	CNV-E2E	[sig--cnv--storage] DataVolume CRD is installed
 cnv--vm	CNV-E2E,SMOKE	[sig--cnv--vm] CNV e2e harness is wired
 cnv--vm	CNV-E2E	[sig--cnv--vm] a VirtualMachine reports phase Running
 ```
+
 ---
 
 ## 9. Build
@@ -462,4 +494,4 @@ Relative to the `chaos-tests-extension` reference:
 
 ---
 
-*Snapshot generated from the live binary: 5 components, 44 tests, 47 suites.*
+*Snapshot generated from the live binary: 5 components, 55 tests, 64 suites.*

@@ -1,0 +1,27 @@
+{
+  "scenarios": [
+    {
+      "name": "[sig--acm--cnv] OpenShift Virtualization CSV is installed",
+      "product": "acm",
+      "category": "acm--cnv",
+      "labels": [
+        "CCLM-PREFLIGHT"
+      ],
+      "lifecycle": "informing",
+      "timeout": "5m",
+      "skipIfEnvUnset": [
+        "KUBECONFIG",
+        "SHARED_DIR"
+      ],
+      "command": [
+        "bash",
+        "${OTE__TS__DIR}/acm/cclm/acm-virt-bundle/shared/check-spokes.sh",
+        "${OTE__TS__DIR}/utils/check-csv-exists.sh",
+        "kubevirt-hyperconverged"
+      ],
+      "tags": {
+        "TestGroup": "utils"
+      }
+    }
+  ]
+}
