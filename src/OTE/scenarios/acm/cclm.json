@@ -1,0 +1,167 @@
+{
+  "scenarios": [
+    {
+      "name": "[sig--acm--cclm-2spoke] Two-spoke execute",
+      "product": "acm",
+      "category": "acm--cclm-2spoke",
+      "labels": [
+        "CCLM-2SPOKE"
+      ],
+      "lifecycle": "blocking",
+      "timeout": "30m",
+      "skipIfEnvUnset": [
+        "KUBECONFIG"
+      ],
+      "workDir": "${OTE__TS__DIR}/acm/cclm/acm-virt-bundle/execute",
+      "command": [
+        "bash",
+        "ote.sh"
+      ],
+      "env": {
+        "MTV__CLEANUP_DEST_BEFORE_MIGRATION": "false",
+        "MTV__DEST__SPOKE_INDEX": "2",
+        "MTV__MIGRATION_NAME": "cclm-run-1",
+        "MTV__MIGRATION_SUFFIX": "",
+        "MTV__NETWORK_MAP_NAME": "spoke-network-map",
+        "MTV__PLAN_NAME": "cclm-plan",
+        "MTV__SOURCE_SPOKE_INDEX": "1",
+        "MTV__STORAGE_MAP_NAME": "spoke-storage-map"
+      },
+      "tags": {
+        "TestGroup": "cclm/acm-virt-bundle/execute"
+      }
+    },
+    {
+      "name": "[sig--acm--cclm-2spoke] Two-spoke verify",
+      "product": "acm",
+      "category": "acm--cclm-2spoke",
+      "labels": [
+        "CCLM-2SPOKE"
+      ],
+      "lifecycle": "blocking",
+      "timeout": "15m",
+      "skipIfEnvUnset": [
+        "KUBECONFIG"
+      ],
+      "workDir": "${OTE__TS__DIR}/acm/cclm/acm-virt-bundle/verify",
+      "command": [
+        "bash",
+        "ote.sh"
+      ],
+      "env": {
+        "MTV__DEST__SPOKE_INDEX": "2",
+        "MTV__MIGRATION_NAME": "cclm-run-1",
+        "MTV__MIGRATION_SUFFIX": "",
+        "MTV__PLAN_NAME": "cclm-plan",
+        "MTV__SOURCE_SPOKE_INDEX": "1"
+      },
+      "tags": {
+        "TestGroup": "cclm/acm-virt-bundle/verify"
+      }
+    },
+    {
+      "name": "[sig--acm--cclm-2spoke] Two-spoke execute return",
+      "product": "acm",
+      "category": "acm--cclm-2spoke",
+      "labels": [
+        "CCLM-2SPOKE"
+      ],
+      "lifecycle": "blocking",
+      "timeout": "30m",
+      "skipIfEnvUnset": [
+        "KUBECONFIG"
+      ],
+      "workDir": "${OTE__TS__DIR}/acm/cclm/acm-virt-bundle/execute--return",
+      "command": [
+        "bash",
+        "ote.sh"
+      ],
+      "env": {
+        "MTV__CLEANUP_DEST_BEFORE_MIGRATION": "true",
+        "MTV__DEST__SPOKE_INDEX": "1",
+        "MTV__MIGRATION_NAME": "cclm-run-return",
+        "MTV__MIGRATION_SUFFIX": "-return",
+        "MTV__NETWORK_MAP_NAME": "spoke-network-map-return",
+        "MTV__PLAN_NAME": "cclm-plan-return",
+        "MTV__SOURCE_SPOKE_INDEX": "2",
+        "MTV__STORAGE_MAP_NAME": "spoke-storage-map-return"
+      },
+      "tags": {
+        "TestGroup": "cclm/acm-virt-bundle/execute--return"
+      }
+    },
+    {
+      "name": "[sig--acm--cclm-2spoke] Two-spoke verify return",
+      "product": "acm",
+      "category": "acm--cclm-2spoke",
+      "labels": [
+        "CCLM-2SPOKE"
+      ],
+      "lifecycle": "blocking",
+      "timeout": "15m",
+      "skipIfEnvUnset": [
+        "KUBECONFIG"
+      ],
+      "workDir": "${OTE__TS__DIR}/acm/cclm/acm-virt-bundle/verify--return",
+      "command": [
+        "bash",
+        "ote.sh"
+      ],
+      "env": {
+        "MTV__DEST__SPOKE_INDEX": "1",
+        "MTV__MIGRATION_NAME": "cclm-run-return",
+        "MTV__MIGRATION_SUFFIX": "-return",
+        "MTV__PLAN_NAME": "cclm-plan-return",
+        "MTV__SOURCE_SPOKE_INDEX": "2"
+      },
+      "tags": {
+        "TestGroup": "cclm/acm-virt-bundle/verify--return"
+      }
+    },
+    {
+      "name": "[sig--acm--cclm-hub-spoke] Hub-spoke execute",
+      "product": "acm",
+      "category": "acm--cclm-hub-spoke",
+      "labels": [
+        "CCLM-HUB-SPOKE"
+      ],
+      "lifecycle": "blocking",
+      "timeout": "45m",
+      "skipIfEnvUnset": [
+        "KUBECONFIG"
+      ],
+      "workDir": "${OTE__TS__DIR}/acm/cclm/acm-virt-bundle/hub-spoke",
+      "command": [
+        "bash",
+        "ote.sh"
+      ],
+      "tags": {
+        "TestGroup": "cclm/acm-virt-bundle/hub-spoke"
+      }
+    },
+    {
+      "name": "[sig--acm--cclm-hub-spoke] Hub-spoke verify",
+      "product": "acm",
+      "category": "acm--cclm-hub-spoke",
+      "labels": [
+        "CCLM-HUB-SPOKE"
+      ],
+      "lifecycle": "blocking",
+      "timeout": "15m",
+      "skipIfEnvUnset": [
+        "KUBECONFIG"
+      ],
+      "workDir": "${OTE__TS__DIR}/acm/cclm/acm-virt-bundle/hub-spoke--verify",
+      "command": [
+        "bash",
+        "ote.sh"
+      ],
+      "env": {
+        "MTV__MIGRATION_SUFFIX": "-hub-spoke"
+      },
+      "tags": {
+        "TestGroup": "cclm/acm-virt-bundle/hub-spoke--verify"
+      }
+    }
+  ]
+}

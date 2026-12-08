@@ -1,0 +1,26 @@
+{
+  "scenarios": [
+    {
+      "name": "[sig--acm--hub] MultiClusterHub is Running",
+      "product": "acm",
+      "category": "acm--hub",
+      "labels": [
+        "CCLM-PREFLIGHT"
+      ],
+      "lifecycle": "informing",
+      "timeout": "5m",
+      "skipIfEnvUnset": [
+        "KUBECONFIG"
+      ],
+      "command": [
+        "bash",
+        "${OTE__TS__DIR}/utils/check-resource-status.sh",
+        "multiclusterhub",
+        "Running"
+      ],
+      "tags": {
+        "TestGroup": "utils"
+      }
+    }
+  ]
+}

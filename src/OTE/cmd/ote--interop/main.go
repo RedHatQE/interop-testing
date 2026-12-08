@@ -27,8 +27,9 @@ import (
 // guard, so a suite only selects its own component's tests. The product-scoped
 // qualifier is added automatically during registration.
 type suite struct {
-	name       string   // Relative preset name, e.g. `policy-smoke`
-	qualifiers []string // CEL qualifiers (product scope added automatically)
+	name        string   // Relative preset name, e.g. `policy-smoke`
+	qualifiers  []string // CEL qualifiers (product scope added automatically)
+	parallelism int      // 1 keeps the selected specs in catalog order
 }
 
 // product declares one layered-product component and its curated preset suites.
@@ -58,6 +59,20 @@ var products = []product{
 				qualifiers: []string{
 					`labels.exists(l, (l == "OPP"))`,
 				},
+			},
+			{
+				name: "cclm--2spoke",
+				qualifiers: []string{
+					`labels.exists(l, (l == "CCLM-2SPOKE"))`,
+				},
+				parallelism: 1,
+			},
+			{
+				name: "cclm--hub-spoke",
+				qualifiers: []string{
+					`labels.exists(l, (l == "CCLM-HUB-SPOKE"))`,
+				},
+				parallelism: 1,
 			},
 		},
 	},
@@ -144,8 +159,9 @@ func main() {
 				))
 			}
 			ext.AddSuite(e.Suite{
-				Name:       fmt.Sprintf("preset//%s//%s", p.product, s.name),
-				Qualifiers: qualifiers,
+				Name:        fmt.Sprintf("preset//%s//%s", p.product, s.name),
+				Qualifiers:  qualifiers,
+				Parallelism: s.parallelism,
 			})
 		}
 

@@ -81,11 +81,15 @@ src/OTE/                                  # PROJECT ROOT (go.mod here)
 └── scenarios/
     ├── embed.go                      # //go:embed acm acs cnv odf quay
     ├── acm/
+    │   ├── cclm.json
+    │   ├── cnv.json
     │   ├── e2e.json
     │   ├── gre.json
+    │   ├── hub.json
     │   ├── lifecycle.json
     │   ├── policy.json
     │   ├── policy-set.json
+    │   ├── storage.json
     │   └── upgrade.json
     ├── quay/
     ├── acs/
@@ -110,7 +114,7 @@ component; the others require `--component`.
 
 | Component (`--component`)                     | Tests | Upstream reference                            |
 |-----------------------------------------------|-------|-----------------------------------------------|
-| `acm:layered-product:interop-test`  (default) | 16    | ACM / `RedHatQE`; OPP upgrade commands script |
+| `acm:layered-product:interop-test`  (default) | 25    | ACM / `RedHatQE`; OPP upgrade and ACM+Virt CCLM step scripts |
 | `quay:layered-product:interop-test`           | 8     | `quay/quay` web Playwright e2e                |
 | `acs:layered-product:interop-test`            | 8     | `stackrox/stackrox` qa-tests-backend          |
 | `odf:layered-product:interop-test`            | 9     | `red-hat-storage/ocs-ci` (pytest)             |
@@ -238,6 +242,8 @@ Suites are **dynamically generated** at runtime from scenario metadata. Here are
 |------------|---------------------------------------------------------|----------------------------------------------------------------------------------|
 | **Preset** | `preset//acm//opp`                                      | `labels.exists(l, (l == "OPP"))`                                                 |
 | **Preset** | `preset//acm//policy--smoke`                            | `(tags["category"] == "acm--policy") && labels.exists(l, (l == "SMOKE"))`        |
+| **Preset** | `preset//acm//cclm--2spoke`                             | `labels.exists(l, (l == "CCLM-2SPOKE"))`, parallelism 1                          |
+| **Preset** | `preset//acm//cclm--hub-spoke`                          | `labels.exists(l, (l == "CCLM-HUB-SPOKE"))`, parallelism 1                       |
 | **Tag**    | `tag//acm//category//acm--upgrade`                      | `tags["category"] == "acm--upgrade"`                                             |
 | **Tag**    | `tag//acm//category//acm--policy`                       | `tags["category"] == "acm--policy"`                                              |
 | **Tag**    | `tag//acm//TestGroup//policy-set/opp-bundle/deployment` | `"TestGroup" in tags && tags["TestGroup"] == "policy-set/opp-bundle/deployment"` |
