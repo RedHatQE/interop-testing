@@ -28,7 +28,7 @@ FROM registry.access.redhat.com/ubi9/ubi-minimal:9.6
 RUN <<EOF
 set -euxo pipefail
 shopt -s inherit_errexit
-microdnf install -y bash gzip tar git curl-minimal python3 jq
+microdnf install -y bash gzip tar git curl-minimal python3 jq findutils
 microdnf clean all
 arch="$(uname -m)"
 case "${arch}" in
