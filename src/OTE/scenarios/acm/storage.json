@@ -10,10 +10,12 @@
       "lifecycle": "informing",
       "timeout": "5m",
       "skipIfEnvUnset": [
-        "KUBECONFIG"
+        "KUBECONFIG",
+        "SHARED_DIR"
       ],
       "command": [
         "bash",
+        "${OTE__TS__DIR}/acm/cclm/acm-virt-bundle/shared/check-spokes.sh",
         "${OTE__TS__DIR}/utils/check-resource-status.sh",
         "storagecluster",
         "Ready",

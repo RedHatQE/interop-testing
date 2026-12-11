@@ -119,6 +119,19 @@ func suiteNameComponentErr(field, value string) error {
 
 // mustSuiteNameComponent aborts registration when value cannot be used as a
 // suite-name component, naming the offending field and value.
+// cclmSuiteParallelism serializes suites that select more than one CCLM leg.
+// A single TestGroup tag selects one leg, so it keeps the default.
+func cclmSuiteParallelism(name string) int {
+	switch name {
+	case "label//CCLM-2SPOKE", "label//CCLM-HUB-SPOKE",
+		"tag//acm//category//acm--cclm-2spoke",
+		"tag//acm//category//acm--cclm-hub-spoke":
+		return 1
+	default:
+		return 0
+	}
+}
+
 func mustSuiteNameComponent(field, value string) {
 	if err := suiteNameComponentErr(field, value); err != nil {
 		fmt.Fprintf(os.Stderr, "invalid suite name component: %v\n", err)
@@ -185,6 +198,7 @@ func main() {
 							`(tags["product"] == %q) && (%q in tags) && (tags[%q] == %q)`,
 							p.product, k, k, v,
 						)},
+						Parallelism: cclmSuiteParallelism(sName),
 					})
 				}
 			}
@@ -196,8 +210,9 @@ func main() {
 				if !seenSuites[sName] {
 					seenSuites[sName] = true
 					ext.AddSuite(e.Suite{
-						Name:       sName,
-						Qualifiers: []string{fmt.Sprintf(`labels.exists(l, (l == %q))`, lbl)},
+						Name:        sName,
+						Qualifiers:  []string{fmt.Sprintf(`labels.exists(l, (l == %q))`, lbl)},
+						Parallelism: cclmSuiteParallelism(sName),
 					})
 				}
 			}

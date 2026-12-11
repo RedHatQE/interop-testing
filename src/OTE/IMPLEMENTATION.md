@@ -182,7 +182,7 @@ Three independent axes; suites select across them.
   `source == "<component-id>"` guard so a suite only selects its own component's
   tests.
 - Combine axes with `&&` in one qualifier (e.g. `acm/policy-smoke`).
-- `preset//acm//cclm--2spoke` and `preset//acm//cclm--hub-spoke` set `Parallelism` to 1, so their specs run in catalog order. Other suites leave parallelism at 0.
+- `preset//acm//cclm--2spoke`, `preset//acm//cclm--hub-spoke`, `label//CCLM-2SPOKE`, `label//CCLM-HUB-SPOKE`, `tag//acm//category//acm--cclm-2spoke`, and `tag//acm//category//acm--cclm-hub-spoke` set `Parallelism` to 1, so their specs run in catalog order. Each leg also writes `${SHARED_DIR}/ote-cclm-<leg>.ok` and the next leg refuses to start unless that marker exists. Other suites leave parallelism at 0.
 
 CEL variables: `source`, `name`, `originalName`, `labels` (list), `tags` (map),
 `codeLocations` (list).
@@ -203,8 +203,8 @@ label axis is auto-discovered from the loaded scenarios at runtime as
 | `label//ACM-VIRT` | `labels.exists(l, l=="ACM-VIRT")` |
 | `label//OPP` | `labels.exists(l, l=="OPP")` |
 | `label//SMOKE` | `labels.exists(l, l=="SMOKE")` |
-| `label//CCLM-2SPOKE` | `labels.exists(l, l=="CCLM-2SPOKE")` |
-| `label//CCLM-HUB-SPOKE` | `labels.exists(l, l=="CCLM-HUB-SPOKE")` |
+| `label//CCLM-2SPOKE` | `labels.exists(l, l=="CCLM-2SPOKE")`; parallelism 1 |
+| `label//CCLM-HUB-SPOKE` | `labels.exists(l, l=="CCLM-HUB-SPOKE")`; parallelism 1 |
 | `label//CCLM-PREFLIGHT` | `labels.exists(l, l=="CCLM-PREFLIGHT")` |
 | `preset//acm//cclm--2spoke` | curated in `main.go`; parallelism 1; catalog order execute → verify → execute--return → verify--return |
 | `preset//acm//cclm--hub-spoke` | curated in `main.go`; parallelism 1; catalog order hub-spoke → hub-spoke--verify |
@@ -217,8 +217,8 @@ label axis is auto-discovered from the loaded scenarios at runtime as
 | `tag//acm//TestGroup//cclm/acm-virt-bundle/verify` | `"TestGroup" in tags && tags["TestGroup"] == "cclm/acm-virt-bundle/verify"` |
 | `tag//acm//TestGroup//cclm/acm-virt-bundle/verify--return` | `"TestGroup" in tags && tags["TestGroup"] == "cclm/acm-virt-bundle/verify--return"` |
 | `tag//acm//TestGroup//utils` | `"TestGroup" in tags && tags["TestGroup"] == "utils"` |
-| `tag//acm//category//acm--cclm-2spoke` | `tags["category"] == "acm--cclm-2spoke"` |
-| `tag//acm//category//acm--cclm-hub-spoke` | `tags["category"] == "acm--cclm-hub-spoke"` |
+| `tag//acm//category//acm--cclm-2spoke` | `tags["category"] == "acm--cclm-2spoke"`; parallelism 1 |
+| `tag//acm//category//acm--cclm-hub-spoke` | `tags["category"] == "acm--cclm-hub-spoke"`; parallelism 1 |
 | `tag//acm//category//acm--cnv` | `tags["category"] == "acm--cnv"` |
 | `tag//acm//category//acm--hub` | `tags["category"] == "acm--hub"` |
 | `tag//acm//category//acm--storage` | `tags["category"] == "acm--storage"` |
@@ -305,8 +305,8 @@ acm--cclm-2spoke	CCLM-2SPOKE	[sig--acm--cclm-2spoke] Two-spoke verify return   (
 acm--cclm-hub-spoke	CCLM-HUB-SPOKE	[sig--acm--cclm-hub-spoke] Hub-spoke execute   (TestGroup=cclm/acm-virt-bundle/hub-spoke)
 acm--cclm-hub-spoke	CCLM-HUB-SPOKE	[sig--acm--cclm-hub-spoke] Hub-spoke verify   (TestGroup=cclm/acm-virt-bundle/hub-spoke--verify)
 acm--hub	CCLM-PREFLIGHT	[sig--acm--hub] MultiClusterHub is Running   (TestGroup=utils)
-acm--cnv	CCLM-PREFLIGHT	[sig--acm--cnv] OpenShift Virtualization CSV is installed   (TestGroup=utils)
-acm--storage	CCLM-PREFLIGHT	[sig--acm--storage] StorageCluster is Ready   (TestGroup=utils)
+acm--cnv	CCLM-PREFLIGHT	[sig--acm--cnv] OpenShift Virtualization CSV is installed on each spoke   (TestGroup=utils)
+acm--storage	CCLM-PREFLIGHT	[sig--acm--storage] StorageCluster is Ready on each spoke   (TestGroup=utils)
 acm--e2e	OPP,SMOKE	[sig--acm--e2e] ACM e2e harness is wired
 acm--e2e	OPP	[sig--acm--e2e] a managed cluster exists
 acm--e2e	ACM-VIRT	[sig--acm--e2e] the KubeVirt operator is installed

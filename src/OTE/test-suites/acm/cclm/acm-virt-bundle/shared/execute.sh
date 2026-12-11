@@ -8,10 +8,56 @@
 #
 set -euxo pipefail; shopt -s inherit_errexit
 
+# Step-ref defaults. A value already set by the job or the scenario is kept.
+: "${MTV__CLEANUP_DEST_BEFORE_MIGRATION:=false}"
+: "${MTV__CNV_NAMESPACE:=openshift-cnv}"
+: "${MTV__DESTINATION_PROVIDER:=}"
+: "${MTV__DEST__SPOKE_INDEX:=2}"
+: "${MTV__DEST__SPOKE_KUBECONFIG:=}"
+: "${MTV__ENSURE_DECENTRALIZED_LIVE_MIGRATION:=true}"
+: "${MTV__FORKLIFT_CONTROLLER_NAME:=forklift-controller}"
+: "${MTV__HCO_NAME:=kubevirt-hyperconverged}"
+: "${MTV__INTEGRATIONS_MANAGER_CLUSTERROLE:=mtv-integrations-manager-role}"
+: "${MTV__KUBEVIRT_NAME:=kubevirt-kubevirt-hyperconverged}"
+: "${MTV__MIGRATION_NAME:=cclm-run-1}"
+: "${MTV__MIGRATION_POLL_INTERVAL_SECONDS:=30}"
+: "${MTV__MIGRATION_SUFFIX:=}"
+: "${MTV__MIGRATION_TIMEOUT:=15m}"
+: "${MTV__NAMESPACE:=openshift-mtv}"
+: "${MTV__NETWORK_MAP_NAME:=spoke-network-map}"
+: "${MTV__PLAN_KUBECONFIG:=}"
+: "${MTV__PLAN_NAME:=cclm-plan}"
+: "${MTV__PLAN_READY_TIMEOUT:=15m}"
+: "${MTV__PLAN_REQUIRE_SYSTEM_ADMIN_DENY:=false}"
+: "${MTV__PLAN_TYPE:=live}"
+: "${MTV__PLAN_USE_KUBEADMIN_OAUTH:=false}"
+: "${MTV__PLAN_WEBHOOK_CONFIG_NAME:=mtv-plan-webhook-validating-configuration}"
+: "${MTV__PLAN_WEBHOOK_IDENTITY_TEST:=true}"
+: "${MTV__PROVIDER_INVENTORY_REFRESH_WAIT:=5m}"
+: "${MTV__PROVIDER_NAMESPACE:=mtv-integrations}"
+: "${MTV__SOURCE_PROVIDER:=}"
+: "${MTV__SOURCE_SPOKE_INDEX:=1}"
+: "${MTV__SOURCE_SPOKE_KUBECONFIG:=}"
+: "${MTV__STORAGE_MAP_NAME:=spoke-storage-map}"
+: "${MTV__SYNC_CONTROLLER_WAIT:=10m}"
+: "${MTV__SYNC_STUCK_MINUTES:=20}"
+: "${MTV__TEST_VM_COUNT:=1}"
+: "${MTV__TEST_VM_NAME:=test-vm-1}"
+: "${MTV__TEST_VM_NAMESPACE:=vm-migration-test}"
+: "${MTV__TEST_VM_TARGET_NAMESPACE:=}"
+: "${MTV__VM_SSH_VERIFY:=true}"
+: "${P2P__CCLM__DEBUG_MODE:=false}"
+
+if [[ -z "${SHARED_DIR:-}" ]]; then
+    printf 'ERROR: SHARED_DIR is not set\n' >&2
+    exit 1
+fi
+
+
 eval "$(
     typeset -a _fURL=()
     type -t wget 1>/dev/null && _fURL=(wget -nv -O-) || _fURL=(curl -fsSL)
-    "${_fURL[@]}" https://raw.githubusercontent.com/RedHatQE/OpenShift-LP-QE--Tools/refs/heads/main/libs/bash/common/EnsureReqs.sh
+    "${_fURL[@]}" https://raw.githubusercontent.com/RedHatQE/OpenShift-LP-QE--Tools/f63f1f606b1d76f6ef2a3e78b4ec1ad7362d4fac/libs/bash/common/EnsureReqs.sh
 )"; EnsureReqs jq
 
 if [[ -n "${SHARED_DIR}" && -s "${SHARED_DIR}/proxy-conf.sh" ]]; then

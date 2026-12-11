@@ -247,6 +247,8 @@ Suites are **dynamically generated** at runtime from scenario metadata. Here are
 | **Tag**    | `tag//acm//category//acm--upgrade`                      | `tags["category"] == "acm--upgrade"`                                             |
 | **Tag**    | `tag//acm//category//acm--policy`                       | `tags["category"] == "acm--policy"`                                              |
 | **Tag**    | `tag//acm//TestGroup//policy-set/opp-bundle/deployment` | `"TestGroup" in tags && tags["TestGroup"] == "policy-set/opp-bundle/deployment"` |
+| **Label**  | `label//CCLM-2SPOKE`                                    | `labels.exists(l, (l == "CCLM-2SPOKE"))`, parallelism 1                          |
+| **Label**  | `label//CCLM-HUB-SPOKE`                                 | `labels.exists(l, (l == "CCLM-HUB-SPOKE"))`, parallelism 1                       |
 | **Label**  | `label//OPP`                                            | `labels.exists(l, (l == "OPP"))`                                                 |
 | **Label**  | `label//SMOKE`                                          | `labels.exists(l, (l == "SMOKE"))`                                               |
 

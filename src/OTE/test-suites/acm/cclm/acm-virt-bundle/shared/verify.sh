@@ -15,10 +15,41 @@
 # Results written to ${ARTIFACT_DIR}/junit_cclm_migration_verify${suffix}.xml.
 set -euxo pipefail; shopt -s inherit_errexit
 
+# Step-ref defaults. A value already set by the job or the scenario is kept.
+: "${MTV__CNV_NAMESPACE:=openshift-cnv}"
+: "${MTV__DEST__SPOKE_INDEX:=2}"
+: "${MTV__DEST__SPOKE_KUBECONFIG:=}"
+: "${MTV__MIGRATION_SUFFIX:=}"
+: "${MTV__NAMESPACE:=openshift-mtv}"
+: "${MTV__PLAN_TYPE:=live}"
+: "${MTV__PVC_CHECK:=true}"
+: "${MTV__SOURCE_SPOKE_INDEX:=1}"
+: "${MTV__SOURCE_SPOKE_KUBECONFIG:=}"
+: "${MTV__TEST_VM_COUNT:=1}"
+: "${MTV__TEST_VM_NAME:=test-vm-1}"
+: "${MTV__TEST_VM_NAMESPACE:=vm-migration-test}"
+: "${MTV__TEST_VM_TARGET_NAMESPACE:=}"
+: "${MTV__VM_DATA_INTEGRITY:=true}"
+: "${MTV__VM_GUEST_EXEC:=true}"
+: "${MTV__VM_ROOTDISK_ACCESS_MODE:=ReadWriteMany}"
+: "${MTV__VM_ROOTDISK_SIZE:=32Gi}"
+: "${MTV__VM_ROOTDISK_VOLUME_MODE:=Block}"
+: "${MTV__VM_SSH_KEY_NAME:=cclm-vm-ssh-key}"
+: "${MTV__VM_SSH_USER:=cloud-user}"
+: "${MTV__VM_SSH_VERIFY:=true}"
+: "${MTV__VM_SSH_WAIT_SECONDS:=600}"
+: "${P2P__HS__SPOKE_VM_PREFIX:=test-vm}"
+
+if [[ -z "${SHARED_DIR:-}" ]]; then
+    printf 'ERROR: SHARED_DIR is not set\n' >&2
+    exit 1
+fi
+
+
 eval "$(
   typeset -a _fURL=()
   type -t wget 1>/dev/null && _fURL=(wget -nv -O-) || _fURL=(curl -fsSL)
-  "${_fURL[@]}" https://raw.githubusercontent.com/RedHatQE/OpenShift-LP-QE--Tools/refs/heads/main/libs/bash/common/EnsureReqs.sh
+  "${_fURL[@]}" https://raw.githubusercontent.com/RedHatQE/OpenShift-LP-QE--Tools/f63f1f606b1d76f6ef2a3e78b4ec1ad7362d4fac/libs/bash/common/EnsureReqs.sh
 )"; EnsureReqs jq
 
 if [[ -n "${SHARED_DIR}" && -s "${SHARED_DIR}/proxy-conf.sh" ]]; then
@@ -393,11 +424,20 @@ function InstallVirtctl () {
   typeset binDir="${TMPDIR:-/tmp}/cclm-verify-bin"
   mkdir -p "${binDir}"
   ( set +x
-    typeset host
+    typeset host virtArch caFile
+    case "$(uname -m)" in
+      x86_64) virtArch=amd64 ;;
+      aarch64|arm64) virtArch=arm64 ;;
+      *) printf 'ERROR: unsupported architecture %s for virtctl\n' "$(uname -m)" >&2; exit 1 ;;
+    esac
     host="$(DestOc get route hyperconverged-cluster-cli-download -n "${MTV__CNV_NAMESPACE}" \
       -o jsonpath='{.spec.host}')" || exit 1
     [[ -n "${host}" ]] || exit 1
-    curl -kfsSL "https://${host}/amd64/linux/virtctl.tar.gz" | tar -xz -C "${binDir}"
+    caFile="${binDir}/ingress-ca.crt"
+    DestOc get cm default-ingress-cert -n openshift-config-managed \
+      -o jsonpath='{.data.ca-bundle\.crt}' > "${caFile}" || exit 1
+    [[ -s "${caFile}" ]] || exit 1
+    curl -fsSL --cacert "${caFile}" "https://${host}/${virtArch}/linux/virtctl.tar.gz" | tar -xz -C "${binDir}"
   ) || return 1
   virtctlBin="${binDir}/virtctl"
   "${virtctlBin}" version --client 1>/dev/null
