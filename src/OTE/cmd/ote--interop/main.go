@@ -27,8 +27,9 @@ import (
 // guard, so a suite only selects its own component's tests. The product-scoped
 // qualifier is added automatically during registration.
 type suite struct {
-	name       string   // Relative preset name, e.g. `policy-smoke`
-	qualifiers []string // CEL qualifiers (product scope added automatically)
+	name        string   // Relative preset name, e.g. `policy-smoke`
+	qualifiers  []string // CEL qualifiers (product scope added automatically)
+	parallelism int      // 1 keeps the selected specs in catalog order
 }
 
 // product declares one layered-product component and its curated preset suites.
@@ -58,6 +59,20 @@ var products = []product{
 				qualifiers: []string{
 					`labels.exists(l, (l == "OPP"))`,
 				},
+			},
+			{
+				name: "cclm--2spoke",
+				qualifiers: []string{
+					`labels.exists(l, (l == "CCLM-2SPOKE"))`,
+				},
+				parallelism: 1,
+			},
+			{
+				name: "cclm--hub-spoke",
+				qualifiers: []string{
+					`labels.exists(l, (l == "CCLM-HUB-SPOKE"))`,
+				},
+				parallelism: 1,
 			},
 		},
 	},
@@ -104,6 +119,19 @@ func suiteNameComponentErr(field, value string) error {
 
 // mustSuiteNameComponent aborts registration when value cannot be used as a
 // suite-name component, naming the offending field and value.
+// cclmSuiteParallelism serializes suites that select more than one CCLM leg.
+// A single TestGroup tag selects one leg, so it keeps the default.
+func cclmSuiteParallelism(name string) int {
+	switch name {
+	case "label//CCLM-2SPOKE", "label//CCLM-HUB-SPOKE",
+		"tag//acm//category//acm--cclm-2spoke",
+		"tag//acm//category//acm--cclm-hub-spoke":
+		return 1
+	default:
+		return 0
+	}
+}
+
 func mustSuiteNameComponent(field, value string) {
 	if err := suiteNameComponentErr(field, value); err != nil {
 		fmt.Fprintf(os.Stderr, "invalid suite name component: %v\n", err)
@@ -144,8 +172,9 @@ func main() {
 				))
 			}
 			ext.AddSuite(e.Suite{
-				Name:       fmt.Sprintf("preset//%s//%s", p.product, s.name),
-				Qualifiers: qualifiers,
+				Name:        fmt.Sprintf("preset//%s//%s", p.product, s.name),
+				Qualifiers:  qualifiers,
+				Parallelism: s.parallelism,
 			})
 		}
 
@@ -169,6 +198,7 @@ func main() {
 							`(tags["product"] == %q) && (%q in tags) && (tags[%q] == %q)`,
 							p.product, k, k, v,
 						)},
+						Parallelism: cclmSuiteParallelism(sName),
 					})
 				}
 			}
@@ -180,8 +210,9 @@ func main() {
 				if !seenSuites[sName] {
 					seenSuites[sName] = true
 					ext.AddSuite(e.Suite{
-						Name:       sName,
-						Qualifiers: []string{fmt.Sprintf(`labels.exists(l, (l == %q))`, lbl)},
+						Name:        sName,
+						Qualifiers:  []string{fmt.Sprintf(`labels.exists(l, (l == %q))`, lbl)},
+						Parallelism: cclmSuiteParallelism(sName),
 					})
 				}
 			}
