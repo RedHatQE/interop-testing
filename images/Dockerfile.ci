@@ -28,7 +28,8 @@ FROM registry.access.redhat.com/ubi9/ubi-minimal:9.6
 RUN <<EOF
 set -euxo pipefail
 shopt -s inherit_errexit
-microdnf install -y bash gzip tar git curl-minimal python3 jq
+# openssh-clients: virtctl ssh (CCLM verify guest checks) needs ssh(1) in PATH.
+microdnf install -y bash gzip tar git curl-minimal python3 jq openssh-clients
 microdnf clean all
 arch="$(uname -m)"
 case "${arch}" in
