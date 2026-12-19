@@ -19,7 +19,7 @@ def extract_classification(path: pathlib.Path) -> str:
         names = []
         for tc in root.findall(".//testcase"):
             n = tc.get("name")
-            if n in ("acs-absent-by-design", "acs-required-but-absent", "acs-state-indeterminate", "acs-env-invalid"):
+            if n in ("acs-absent-by-design", "acs-required-but-absent", "acs-state-indeterminate", "acs-env-invalid", "acs-present"):
                 names.append(n)
         if len(names) == 1:
             return names[0]
@@ -30,6 +30,20 @@ def extract_classification(path: pathlib.Path) -> str:
         return f"parse-error:{e}"
 
 
+# The gate-step producers emit exactly these posture classifications, one per
+# carrier, on every exit path (stackrox-opp-readiness and stackrox-opp-smoke
+# in the release step registry). acs-present is the healthy posture a
+# required-lane carrier carries; a carrier without one of these names cannot
+# establish posture at all.
+VALID_CLASSIFICATIONS = (
+    "acs-absent-by-design",
+    "acs-required-but-absent",
+    "acs-state-indeterminate",
+    "acs-env-invalid",
+    "acs-present",
+)
+
+
 def audit(expectation: str, readiness_path: pathlib.Path, smoke_path: pathlib.Path) -> int:
     if expectation not in ("absent-by-design", "required"):
         print(f"[audit] FAIL: expectation must be required or absent-by-design (got: '{expectation}')", file=sys.stderr)
@@ -37,6 +51,13 @@ def audit(expectation: str, readiness_path: pathlib.Path, smoke_path: pathlib.Pa
     class_readiness = extract_classification(readiness_path)
     class_smoke = extract_classification(smoke_path)
     print(f"[audit] expectation={expectation} readiness={class_readiness} smoke={class_smoke}")
+    # Reject missing, unreadable, and ambiguous evidence before the expectation
+    # checks: neither carrier may stand in as proof of agreement when it could
+    # not be read or did not classify exactly one posture.
+    for label, classification in (("readiness", class_readiness), ("smoke", class_smoke)):
+        if classification not in VALID_CLASSIFICATIONS:
+            print(f"[audit] FAIL: {label} carrier evidence is invalid ({classification}); agreement cannot be established", file=sys.stderr)
+            return 1
     if expectation == "absent-by-design":
         if class_readiness != "acs-absent-by-design":
             print(f"[audit] FAIL: declaration claims absent-by-design but readiness carrier is {class_readiness}", file=sys.stderr)
@@ -46,7 +67,10 @@ def audit(expectation: str, readiness_path: pathlib.Path, smoke_path: pathlib.Pa
             return 1
     else:
         if class_readiness == "acs-absent-by-design":
-            print("[audit] FAIL: lane requires ACS but carrier shows absent-by-design", file=sys.stderr)
+            print("[audit] FAIL: lane requires ACS but readiness carrier shows absent-by-design", file=sys.stderr)
+            return 1
+        if class_smoke == "acs-absent-by-design":
+            print("[audit] FAIL: lane requires ACS but smoke carrier shows absent-by-design", file=sys.stderr)
             return 1
     print("[audit] PASS: declaration and posture agree")
     return 0
