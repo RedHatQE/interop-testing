@@ -72,6 +72,13 @@ def audit(expectation: str, readiness_path: pathlib.Path, smoke_path: pathlib.Pa
         if class_smoke == "acs-absent-by-design":
             print("[audit] FAIL: lane requires ACS but smoke carrier shows absent-by-design", file=sys.stderr)
             return 1
+        # An indeterminate or env-invalid carrier establishes no posture, so
+        # agreement cannot be confirmed on a lane that requires ACS; the
+        # audit must not print PASS on unestablished posture.
+        for label, classification in (("readiness", class_readiness), ("smoke", class_smoke)):
+            if classification in ("acs-state-indeterminate", "acs-env-invalid"):
+                print(f"[audit] FAIL: lane requires ACS but {label} carrier state is {classification}; agreement cannot be established", file=sys.stderr)
+                return 1
     print("[audit] PASS: declaration and posture agree")
     return 0
 

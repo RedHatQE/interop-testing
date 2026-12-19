@@ -150,6 +150,26 @@ def test_audit_absent_by_design_rejects_present_posture():
         assert rc == 1
 
 
+def test_audit_required_rejects_indeterminate_posture():
+    with tempfile.TemporaryDirectory() as td:
+        r = pathlib.Path(td) / "readiness.xml"
+        s = pathlib.Path(td) / "smoke.xml"
+        _make_carrier(r, "acs-state-indeterminate")
+        _make_carrier(s, "acs-present")
+        rc = audit("required", r, s)
+        assert rc == 1
+
+
+def test_audit_required_rejects_env_invalid_posture():
+    with tempfile.TemporaryDirectory() as td:
+        r = pathlib.Path(td) / "readiness.xml"
+        s = pathlib.Path(td) / "smoke.xml"
+        _make_carrier(r, "acs-present")
+        _make_carrier(s, "acs-env-invalid")
+        rc = audit("required", r, s)
+        assert rc == 1
+
+
 def test_audit_absent_by_design_rejects_missing_carriers():
     with tempfile.TemporaryDirectory() as td:
         r = pathlib.Path(td) / "readiness.xml"
